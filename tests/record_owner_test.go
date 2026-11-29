@@ -79,3 +79,35 @@ func TestRecordOwner_LoopbackActingAsUsePassesUseAndOwnedIDs(t *testing.T) {
 		t.Fatalf("unexpected CurrentUser: %+v", gotUser)
 	}
 }
+
+func TestRecordOwner_DefaultUseResolverFillsCurrentUserPerModule(t *testing.T) {
+	store := newMemStore()
+	var gotUser crud.CurrentUser
+	mod := &testModule{table: crud.StoredEntity{
+		Model:   &hiddenNoteRec{},
+		NewList: func() model.ModelSlice { return &tRecList{} },
+		Store:   store,
+		Rules:   model.Rules{Create: model.AddMyBusinessRule, Read: model.HaveNoBusinessRule, Update: model.HaveNoBusinessRule, Delete: model.HaveNoBusinessRule},
+		Create: func(a crud.CurrentUser, _ crud.Tx, _ model.Model) (crud.RuleAnswer, error) {
+			gotUser = a
+			return crud.ApplyAndPublish(), nil
+		},
+	}}
+	crud.SetDefaultUseResolver(func(userID, module string) model.ModuleUse {
+		if userID == "doc-1" && module == mod.ModelName() {
+			return model.SeesOwnRecords
+		}
+		return model.ManagesEverything
+	})
+	t.Cleanup(func() { crud.SetDefaultUseResolver(nil) })
+
+	caller := crud.LoopbackActingAs(nil, "doc-1", mod)
+	var callErr error
+	caller.Call(operationOf(model.Create), &crud.CreateArgs{Records: []model.Model{&tRec{ID: "c4", Name: "Ana"}}}, nil, func(err error) { callErr = err })
+	if callErr != nil {
+		t.Fatal(callErr)
+	}
+	if gotUser.UserID != "doc-1" || gotUser.Use != model.SeesOwnRecords {
+		t.Fatalf("expected Use=SeesOwnRecords from DefaultUseResolver, got %+v", gotUser)
+	}
+}

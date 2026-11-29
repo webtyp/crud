@@ -12,7 +12,18 @@ const (
 	verbCreated    = "created"
 	verbUpdated    = "updated"
 	verbDeleted    = "deleted"
+	verbChanged    = "changed"
+	recordsPrefix  = "records"
 )
+
+// EntityChangedTopic is the data-less notice topic sent to browsers when any record of entity changes:
+// "records.<entity>.changed". Screens subscribe to it and re-read through their normal caller.
+func EntityChangedTopic(entity string) string {
+	if entity == "" {
+		return ""
+	}
+	return recordsPrefix + topicSeparator + entity + topicSeparator + verbChanged
+}
 
 // Topic is the name of the event crud publishes for an action: "<module>.<entity>.created|updated|deleted".
 // A read has none (""). Subscribers build the name with this function, never with a string of their own.

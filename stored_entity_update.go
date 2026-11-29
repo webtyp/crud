@@ -8,7 +8,7 @@ import (
 	"webtyp.com/time"
 )
 
-func updateRecordsHandler(entity StoredEntity, publisher eventPublisher, schemaFields []model.Field, keyFields []int, updatedAtField, revisionField int) func(ctx router.Context) {
+func updateRecordsHandler(module string, entity StoredEntity, publisher eventPublisher, schemaFields []model.Field, keyFields []int, updatedAtField, revisionField int) func(ctx router.Context) {
 	return func(ctx router.Context) {
 		request := UpdateArgs{Record: entity.NewList().Append().(model.Model)}
 		if err := ctx.Decode(&request); err != nil {
@@ -23,7 +23,7 @@ func updateRecordsHandler(entity StoredEntity, publisher eventPublisher, schemaF
 			publisher.rejected(ctx, err)
 			return
 		}
-		if currentUserOf(ctx).Use == model.SeesOwnRecords {
+		if currentUserOf(ctx, module).Use == model.SeesOwnRecords {
 			if err := validateHiddenUpdateFields(schemaFields, request.Fields); err != nil {
 				publisher.rejected(ctx, err)
 				return
@@ -46,7 +46,7 @@ func updateRecordsHandler(entity StoredEntity, publisher eventPublisher, schemaF
 			}
 		}
 
-		currentUser := currentUserOf(ctx)
+		currentUser := currentUserOf(ctx, module)
 		fields := request.Fields
 		if updatedAtField >= 0 {
 			hasUpdated := false

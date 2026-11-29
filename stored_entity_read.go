@@ -6,7 +6,7 @@ import (
 	"webtyp.com/storage"
 )
 
-func readRecordsHandler(entity StoredEntity, schemaFields []model.Field) func(ctx router.Context) {
+func readRecordsHandler(module string, entity StoredEntity, schemaFields []model.Field) func(ctx router.Context) {
 	return func(ctx router.Context) {
 		args := ReadArgs{}
 		if entity.Search != nil {
@@ -33,7 +33,7 @@ func readRecordsHandler(entity StoredEntity, schemaFields []model.Field) func(ct
 				router.WriteError(ctx, err)
 				return
 			}
-			if currentUserOf(ctx).Use == model.SeesOwnRecords {
+			if currentUserOf(ctx, module).Use == model.SeesOwnRecords {
 				clearHiddenFields(schemaFields, r2)
 			}
 			if enc, ok := list.(model.Encodable); ok {
@@ -60,7 +60,7 @@ func readRecordsHandler(entity StoredEntity, schemaFields []model.Field) func(ct
 
 		var conds []storage.Condition
 		if entity.Search != nil {
-			hooks, err := entity.Search(currentUserOf(ctx), args.Filter)
+			hooks, err := entity.Search(currentUserOf(ctx, module), args.Filter)
 			if err != nil {
 				router.WriteError(ctx, err)
 				return
@@ -84,7 +84,7 @@ func readRecordsHandler(entity StoredEntity, schemaFields []model.Field) func(ct
 
 		list := entity.NewList()
 
-		hideInternal := currentUserOf(ctx).Use == model.SeesOwnRecords
+		hideInternal := currentUserOf(ctx, module).Use == model.SeesOwnRecords
 		err := entity.Store.ReadAll(
 			func() model.Model { return entity.NewList().Append().(model.Model) },
 			q,

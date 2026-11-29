@@ -167,10 +167,10 @@ func (r *operationMounter) AddStoredEntity(entity StoredEntity) {
 		rt.Describe(actionStr + " " + modelName)
 	}
 
-	mountAction(model.Create, createRecordsHandler(entity, publisher, schemaFields, keyFields, createdAtField, updatedAtField, revisionField))
-	mountAction(model.Update, updateRecordsHandler(entity, publisher, schemaFields, keyFields, updatedAtField, revisionField))
-	mountAction(model.Delete, deleteRecordsHandler(entity, publisher, keyFields))
-	mountAction(model.Read, readRecordsHandler(entity, schemaFields))
+	mountAction(model.Create, createRecordsHandler(r.module, entity, publisher, schemaFields, keyFields, createdAtField, updatedAtField, revisionField))
+	mountAction(model.Update, updateRecordsHandler(r.module, entity, publisher, schemaFields, keyFields, updatedAtField, revisionField))
+	mountAction(model.Delete, deleteRecordsHandler(r.module, entity, publisher, keyFields))
+	mountAction(model.Read, readRecordsHandler(r.module, entity, schemaFields))
 }
 
 func revisionFieldIndex(schemaFields []model.Field) int {

@@ -17,7 +17,22 @@ const (
 	ErrEmptyModelName mountError = "crud: entity with empty ModelName()"
 )
 
-var defaultQueue CallQueue
+// UseResolver answers how userID uses module (model.ManagesEverything, WorksWithAllRecords, SeesOwnRecords…).
+// appkit installs one from App.Roles and rbac; LoopbackActingAsUse overrides it per context.
+type UseResolver func(userID, module string) model.ModuleUse
+
+var (
+	defaultQueue       CallQueue
+	defaultUseResolver UseResolver
+)
+
+// SetDefaultUseResolver registers the resolver crud uses to fill CurrentUser.Use when the request context does not
+// already carry one. Pass nil to clear it.
+//
+//	crud.SetDefaultUseResolver(resolve)
+func SetDefaultUseResolver(fn UseResolver) {
+	defaultUseResolver = fn
+}
 
 // SetDefaultQueue sets the default queue used when mounting or calling without an explicit queue.
 //
@@ -144,11 +159,17 @@ type useContext interface {
 	OwnedRecordIDs() []string
 }
 
-func currentUserOf(ctx router.Context) CurrentUser {
+func currentUserOf(ctx router.Context, module string) CurrentUser {
 	u := CurrentUser{UserID: ctx.UserID()}
 	if uc, ok := ctx.(useContext); ok {
 		u.Use = uc.ModuleUse()
 		u.OwnedRecordIDs = uc.OwnedRecordIDs()
+		if u.Use != 0 {
+			return u
+		}
+	}
+	if defaultUseResolver != nil && u.UserID != "" {
+		u.Use = defaultUseResolver(u.UserID, module)
 	}
 	return u
 }

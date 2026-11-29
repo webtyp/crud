@@ -6,7 +6,7 @@ import (
 	"webtyp.com/router"
 )
 
-func deleteRecordsHandler(entity StoredEntity, publisher eventPublisher, keyFields []int) func(ctx router.Context) {
+func deleteRecordsHandler(module string, entity StoredEntity, publisher eventPublisher, keyFields []int) func(ctx router.Context) {
 	return func(ctx router.Context) {
 		var request DeleteArgs
 		if err := ctx.Decode(&request); err != nil {
@@ -34,7 +34,7 @@ func deleteRecordsHandler(entity StoredEntity, publisher eventPublisher, keyFiel
 			}
 		}
 
-		currentUser := currentUserOf(ctx)
+		currentUser := currentUserOf(ctx, module)
 		var deleted []model.Model
 		var ruleAnswers []RuleAnswer
 		var allReplies []pendingReply

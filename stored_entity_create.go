@@ -7,7 +7,7 @@ import (
 	"webtyp.com/time"
 )
 
-func createRecordsHandler(entity StoredEntity, publisher eventPublisher, schemaFields []model.Field, keyFields []int, createdAtField, updatedAtField, revisionField int) func(ctx router.Context) {
+func createRecordsHandler(module string, entity StoredEntity, publisher eventPublisher, schemaFields []model.Field, keyFields []int, createdAtField, updatedAtField, revisionField int) func(ctx router.Context) {
 	return func(ctx router.Context) {
 		request := createRequest{list: entity.NewList()}
 		if err := ctx.Decode(&request); err != nil {
@@ -26,7 +26,7 @@ func createRecordsHandler(entity StoredEntity, publisher eventPublisher, schemaF
 			}
 		}
 
-		currentUser := currentUserOf(ctx)
+		currentUser := currentUserOf(ctx, module)
 		if currentUser.Use == model.SeesOwnRecords {
 			if err := validateHiddenCreateBatch(schemaFields, request.list); err != nil {
 				publisher.rejected(ctx, err)

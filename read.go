@@ -106,7 +106,7 @@ func (r *operationMounter) AddReadOnlyEntity(m model.ModuleNaming, newFilter fun
 			router.WriteError(ctx, err)
 			return
 		}
-		list, err := read(currentUserOf(ctx), args, args.Filter)
+		list, err := read(currentUserOf(ctx, r.module), args, args.Filter)
 		if err != nil {
 			router.WriteError(ctx, err)
 			return
