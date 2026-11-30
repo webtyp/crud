@@ -28,6 +28,8 @@ const (
 
 	FieldCreatedAt = "created_at"
 	FieldUpdatedAt = "updated_at"
+	// FieldTenant is the column TenantStore stamps and filters; a caller never writes it (ErrClientTenant).
+	FieldTenant = "tenant_id"
 )
 
 func (r *operationMounter) AddStoredEntity(entity StoredEntity) {
@@ -112,14 +114,14 @@ func (r *operationMounter) AddStoredEntity(entity StoredEntity) {
 		}
 	}
 
-	createdAtField := timestampFieldIndex(schemaFields, FieldCreatedAt)
+	createdAtField := fieldIndex(schemaFields, FieldCreatedAt)
 	if createdAtField >= 0 {
 		if _, ok := ptrs[createdAtField].(*int64); !ok {
 			r.failMount(ErrStampNotInt)
 			return
 		}
 	}
-	updatedAtField := timestampFieldIndex(schemaFields, FieldUpdatedAt)
+	updatedAtField := fieldIndex(schemaFields, FieldUpdatedAt)
 	if updatedAtField >= 0 {
 		if _, ok := ptrs[updatedAtField].(*int64); !ok {
 			r.failMount(ErrStampNotInt)
@@ -192,7 +194,7 @@ func keyFieldIndexes(schemaFields []model.Field) []int {
 	return idxs
 }
 
-func timestampFieldIndex(schemaFields []model.Field, name string) int {
+func fieldIndex(schemaFields []model.Field, name string) int {
 	for i, f := range schemaFields {
 		if f.Name == name {
 			return i

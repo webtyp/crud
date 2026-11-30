@@ -10,6 +10,7 @@
 | [TestReadArgs_EncodesOnlySetFields](../tests/read_test.go) | ReadArgs encodes only fields explicitly set |
 | [TestRead_FilterDecodedAndValidated](../tests/filter_test.go) | Typed read filter decoded and validated against schema |
 | [TestRead_FilterInvalidIs400](../tests/filter_test.go) | Invalid typed read filter returns 400 ErrInvalid |
+| [TestMount_FilterWithTenantFails](../tests/client_tenant_test.go) | A read filter with tenant_id fails to mount: the tenant is never the caller's (audit A6) |
 | [TestRead_NilFilter](../tests/filter_test.go) | Module with nil newFilter receives nil filter in read callback |
 | [TestStoredEntity_NothingAllowedFailsMount](../tests/stored_entity_test.go) | model with `Allow() == 0` → `crud.Mount` returns `ErrNothingAllowed` |
 | [TestStoredEntity_NotAllowedActionDoesNotExist](../tests/stored_entity_test.go) | `Allow: Create|Read` → unmounted action cannot be reached |

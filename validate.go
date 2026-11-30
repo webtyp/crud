@@ -148,7 +148,7 @@ func validateUpdateFields(schema []model.Field, fields []string, rec model.Model
 	ptrs := rec.Pointers()
 	for i := 0; i < len(fields); i++ {
 		f := fields[i]
-		if f == "id" || f == "tenant_id" {
+		if f == "id" || f == FieldTenant {
 			return ErrInvalidField
 		}
 		for j := 0; j < i; j++ {

@@ -15,6 +15,9 @@ func (e mountError) Error() string { return string(e) }
 const (
 	ErrNilFunction    mountError = "crud: Create, Read, Update or Delete got a nil function"
 	ErrEmptyModelName mountError = "crud: entity with empty ModelName()"
+	// ErrClientTenant: the tenant is the installation's (Deps.TenantID), never something the caller writes. A filter or
+	// argument with a tenant_id field lets any caller read another tenant's rows; drop the field and use the module's tenant.
+	ErrClientTenant mountError = "crud: a read filter carries tenant_id; the tenant comes from Deps.TenantID, never from the caller"
 )
 
 // UseResolver answers how userID uses module (model.ManagesEverything, WorksWithAllRecords, SeesOwnRecords…).

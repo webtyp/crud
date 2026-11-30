@@ -120,7 +120,7 @@ func tenantIDOf(entity StoredEntity, rec model.Model, schemaFields []model.Field
 	}
 	ptrs := rec.Pointers()
 	for i, f := range schemaFields {
-		if f.Name == "tenant_id" {
+		if f.Name == FieldTenant {
 			if ptr, ok := ptrs[i].(*string); ok {
 				return *ptr
 			}

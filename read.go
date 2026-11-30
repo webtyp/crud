@@ -92,6 +92,9 @@ func (r *operationMounter) AddReadOnlyEntity(m model.ModuleNaming, newFilter fun
 	if m.ModelName() == "" {
 		return r.failMount(ErrEmptyModelName)
 	}
+	if newFilter != nil && fieldIndex(newFilter().Schema(), FieldTenant) >= 0 {
+		return r.failMount(ErrClientTenant)
+	}
 	r.mountedEntities = append(r.mountedEntities, m.ModelName())
 	h := func(ctx router.Context) {
 		args := ReadArgs{}
