@@ -12,6 +12,7 @@ In distributed services and multi-tenant architectures, hand-wiring persistence 
 | Each module wrote hand-crafted database mutations and manual `publish` calls; failures could persist without announcing or announce rolled-back data | Domain rules only answer `crud.RuleAnswer` (`ApplyAndPublish()` or `ApplyWithoutPublishing()`); `crud` commits before publishing |
 | Transports and callers accessed raw database tables or forged client-supplied tenant identifiers | `crud` validates schema, boundaries, and passes verified identity via [`crud.CurrentUser`](contract.go) |
 | Non-atomic external calls caused inconsistent data | `crud` orchestrates external calls transactionally alongside the record using [`crud.CallQueue`](result.go) |
+| Each app wrote its own upload route, trusted the client's `Content-Type` and left files behind when the record failed | An entity with a file field is created by sending the file: type read from the bytes, key minted by the server, no orphans ([`stored_entity_file.go`](stored_entity_file.go)) |
 | Generated code drifted silently from `definition.go` specifications | [`crud.Mount`](mount.go) compares registered entities and rules against [`model.ModuleDefinition`](contract.go) at startup |
 
 ## Before You Start
@@ -117,6 +118,7 @@ func SubscribePatients(sub events.Subscriber) {
 | [`stored_entity_create.go`](stored_entity_create.go) | Create batch pipeline, transactional persistence, and event announcement |
 | [`stored_entity_update.go`](stored_entity_update.go) | Partial field updates and change tracking |
 | [`stored_entity_delete.go`](stored_entity_delete.go) | Transactional record deletion and event publishing |
+| [`stored_entity_file.go`](stored_entity_file.go) | An entity with a file field: Create with the raw file, the `<entity>_file` download, no orphan files |
 | [`stored_entity_read.go`](stored_entity_read.go) | Record and query resolution with automatic limit capping |
 | [`result.go`](result.go) | `RuleAnswer` decision functions (`ApplyAndPublish()`, `ApplyWithoutPublishing()`), `ExternalCall`, `CallQueue` |
 | [`change.go`](change.go) | `Change` event payload structure encoding touched fields and record state |
@@ -126,5 +128,6 @@ func SubscribePatients(sub events.Subscriber) {
 | [`conformance/`](conformance/) | Conformance suite: a `Store` implementation proves itself with `conformance.Run` |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Architectural layout and request flow |
 | [`docs/diagrams/WRITE_FLOW.md`](docs/diagrams/WRITE_FLOW.md) | Visual flow of validation, rule evaluation, commit, and post-commit publishing |
+| [`docs/diagrams/FILE_UPLOAD.md`](docs/diagrams/FILE_UPLOAD.md) | Upload, download and delete of an entity's file |
 | [`docs/diagrams/PLACEMENT.md`](docs/diagrams/PLACEMENT.md) | Framework placement diagram |
 | [`docs/TESTS.md`](docs/TESTS.md) | Domain test matrix |

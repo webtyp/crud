@@ -6,7 +6,7 @@ import (
 	"webtyp.com/router"
 )
 
-func deleteRecordsHandler(module string, entity StoredEntity, publisher eventPublisher, keyFields []int) func(ctx router.Context) {
+func deleteRecordsHandler(module string, entity StoredEntity, publisher eventPublisher, keyFields []int, files FileStore, fileIdx int) func(ctx router.Context) {
 	return func(ctx router.Context) {
 		var request DeleteArgs
 		if err := ctx.Decode(&request); err != nil {
@@ -82,6 +82,13 @@ func deleteRecordsHandler(module string, entity StoredEntity, publisher eventPub
 		for i, row := range deleted {
 			if ruleAnswers[i].publish {
 				publisher.publish(model.Delete, &Change{Record: row})
+			}
+		}
+		if fileIdx >= 0 {
+			for _, row := range deleted { // after the commit: a failed delete keeps its file
+				if key := *row.Pointers()[fileIdx].(*string); key != "" {
+					_ = files.RemoveFile(key)
+				}
 			}
 		}
 		executeReplies(entity, currentUser, allReplies)

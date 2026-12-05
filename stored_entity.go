@@ -98,6 +98,25 @@ func (r *operationMounter) AddStoredEntity(entity StoredEntity) {
 	}
 
 	ptrs := entity.Model.Pointers()
+	fileIdx, err := fileFieldIndex(schemaFields)
+	if err != nil {
+		r.failMount(err)
+		return
+	}
+	var meta fileMetaFields
+	var files FileStore
+	if fileIdx >= 0 {
+		if defaultFiles == nil {
+			r.failMount(ErrNoFileStore)
+			return
+		}
+		files = defaultFiles
+		if _, ok := ptrs[fileIdx].(*string); !ok {
+			r.failMount(ErrFileFieldNotText)
+			return
+		}
+		meta = fileMetaOf(schemaFields, ptrs, fileIdx)
+	}
 	for _, i := range keyFields {
 		switch ptrs[i].(type) {
 		case *string, *int64:
@@ -169,10 +188,28 @@ func (r *operationMounter) AddStoredEntity(entity StoredEntity) {
 		rt.Describe(actionStr + " " + modelName)
 	}
 
-	mountAction(model.Create, createRecordsHandler(r.module, entity, publisher, schemaFields, keyFields, createdAtField, updatedAtField, revisionField))
+	creator := &recordCreator{entity: entity, publisher: publisher, schemaFields: schemaFields, keyFields: keyFields,
+		createdAtField: createdAtField, updatedAtField: updatedAtField, revisionField: revisionField, files: files}
+	if fileIdx >= 0 {
+		mountAction(model.Create, createFileHandler(r.module, creator, meta))
+	} else {
+		mountAction(model.Create, createRecordsHandler(r.module, creator))
+	}
 	mountAction(model.Update, updateRecordsHandler(r.module, entity, publisher, schemaFields, keyFields, updatedAtField, revisionField))
-	mountAction(model.Delete, deleteRecordsHandler(r.module, entity, publisher, keyFields))
+	mountAction(model.Delete, deleteRecordsHandler(r.module, entity, publisher, keyFields, files, fileIdx))
 	mountAction(model.Read, readRecordsHandler(r.module, entity, schemaFields))
+	if fileIdx >= 0 && allow.Has(model.Read) && r.reg != nil {
+		rt := r.reg.Operation(router.Operation{Module: r.module, Entity: modelName + FileOperationSuffix, Action: model.Read}, downloadFileHandler(r.module, entity, files, schemaFields, meta))
+		if r.isPublicAction(modelName, model.Read) {
+			rt.Public()
+		} else {
+			rt.Requires(model.Resource(modelName), model.Read)
+		}
+		if entity.MFA.Has(model.Read) {
+			rt.RequiresMFA()
+		}
+		rt.Describe("Download the file of " + modelName)
+	}
 }
 
 func revisionFieldIndex(schemaFields []model.Field) int {

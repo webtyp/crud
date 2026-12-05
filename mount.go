@@ -27,7 +27,16 @@ type UseResolver func(userID, module string) model.ModuleUse
 var (
 	defaultQueue       CallQueue
 	defaultUseResolver UseResolver
+	defaultFiles       FileStore
 )
+
+// SetDefaultFiles sets the files store of every entity with a file field (one per app: its FILES_LOCATION). appkit calls
+// it once at startup; a module never names a files store. Pass nil to clear it.
+//
+//	crud.SetDefaultFiles(disk.New(dir))
+func SetDefaultFiles(f FileStore) {
+	defaultFiles = f
+}
 
 // SetDefaultUseResolver registers the resolver crud uses to fill CurrentUser.Use when the request context does not
 // already carry one. Pass nil to clear it.

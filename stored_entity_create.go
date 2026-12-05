@@ -7,20 +7,104 @@ import (
 	"webtyp.com/time"
 )
 
-func createRecordsHandler(module string, entity StoredEntity, publisher eventPublisher, schemaFields []model.Field, keyFields []int, createdAtField, updatedAtField, revisionField int) func(ctx router.Context) {
+// recordCreator is the one way crud stores a new record: the plain Create and the Create of an entity with a file field
+// both go through createOne, so the key, the stamps, the rule, the external calls and the insert are written once.
+type recordCreator struct {
+	entity         StoredEntity
+	publisher      eventPublisher
+	schemaFields   []model.Field
+	keyFields      []int
+	createdAtField int
+	updatedAtField int
+	revisionField  int
+	files          FileStore // nil unless the entity has a file field
+}
+
+// createdRecord is what createOne did with one record.
+type createdRecord struct {
+	alreadyStored bool // the key existed: rec now holds the stored row, nothing was written (a retried create)
+	answer        RuleAnswer
+	replies       []pendingReply
+}
+
+// createOne stores rec inside tx. beforeInsert (nil for a plain record) runs after the rule accepted the record and
+// right before the insert: the file path writes its bytes there, so a refused record never writes a file.
+func (c *recordCreator) createOne(tx Tx, user CurrentUser, rec model.Model, now int64, beforeInsert func() error) (createdRecord, error) {
+	if keyHasSeparator(rec, c.keyFields) {
+		return createdRecord{}, ErrKeyHasSeparator
+	}
+	id := keyValueOf(rec, c.keyFields)
+	if id == "" {
+		if len(c.keyFields) > 1 {
+			return createdRecord{}, &model.FieldError{Field: c.schemaFields[c.keyFields[0]].Name, Err: model.Invalid("required")}
+		}
+		id = c.entity.Store.NewID()
+		setTextField(rec, c.keyFields[0], id)
+	} else {
+		stored := c.entity.NewList().Append().(model.Model)
+		if err := tx.ReadOne(stored, id); err == nil {
+			if err := tx.ReadOne(rec, id); err != nil {
+				return createdRecord{}, err
+			}
+			return createdRecord{alreadyStored: true}, nil
+		} else if model.KindOf(err) != model.ErrorNotFound {
+			return createdRecord{}, err
+		}
+	}
+
+	if c.revisionField >= 0 {
+		setIntField(rec, c.revisionField, 1)
+	}
+	if c.createdAtField >= 0 {
+		setIntField(rec, c.createdAtField, now)
+	}
+	if c.updatedAtField >= 0 {
+		setIntField(rec, c.updatedAtField, now)
+	}
+
+	answer := ApplyAndPublish() // a HaveNoBusinessRule action is plain storage: it always announces
+	if c.entity.Create != nil {
+		res, err := c.entity.Create(user, tx, rec)
+		if err != nil {
+			return createdRecord{}, err
+		}
+		if !res.valid() {
+			return createdRecord{}, ErrNoAnswer
+		}
+		answer = res
+	}
+	replies, err := enqueueCalls(c.entity, tx, c.publisher, rec, id, c.schemaFields, answer)
+	if err != nil {
+		return createdRecord{}, err
+	}
+	if beforeInsert != nil {
+		if err := beforeInsert(); err != nil {
+			return createdRecord{}, err
+		}
+	}
+	if err := tx.Create(rec); err != nil {
+		if storage.IsDuplicate(err) {
+			return createdRecord{}, ErrAlreadyExists
+		}
+		return createdRecord{}, err
+	}
+	return createdRecord{answer: answer, replies: replies}, nil
+}
+
+func createRecordsHandler(module string, c *recordCreator) func(ctx router.Context) {
 	return func(ctx router.Context) {
-		request := createRequest{list: entity.NewList()}
+		request := createRequest{list: c.entity.NewList()}
 		if err := ctx.Decode(&request); err != nil {
 			router.WriteError(ctx, ErrCannotRead)
 			return
 		}
-		if err := validateCreateBatch(schemaFields, request.list, request.tooMany); err != nil {
-			publisher.rejected(ctx, err)
+		if err := validateCreateBatch(c.schemaFields, request.list, request.tooMany); err != nil {
+			c.publisher.rejected(ctx, err)
 			return
 		}
 
 		if request.list.Len() > 1 {
-			if _, ok := entity.Store.(Transactional); !ok {
+			if _, ok := c.entity.Store.(Transactional); !ok {
 				router.WriteError(ctx, ErrBatchNotAtomic)
 				return
 			}
@@ -28,79 +112,25 @@ func createRecordsHandler(module string, entity StoredEntity, publisher eventPub
 
 		currentUser := currentUserOf(ctx, module)
 		if currentUser.Use == model.SeesOwnRecords {
-			if err := validateHiddenCreateBatch(schemaFields, request.list); err != nil {
-				publisher.rejected(ctx, err)
+			if err := validateHiddenCreateBatch(c.schemaFields, request.list); err != nil {
+				c.publisher.rejected(ctx, err)
 				return
 			}
 		}
-		alreadyStored := make([]bool, request.list.Len())
-		ruleAnswers := make([]RuleAnswer, request.list.Len())
+		results := make([]createdRecord, request.list.Len())
 		var allReplies []pendingReply
 		now := int64(time.NowNano())
 
-		simple := request.list.Len() == 1 && entity.Create == nil
-		err := runWrite(entity.Store, simple, func(tx Tx) error {
+		simple := request.list.Len() == 1 && c.entity.Create == nil
+		err := runWrite(c.entity.Store, simple, func(tx Tx) error {
+			allReplies = allReplies[:0]
 			for i := 0; i < request.list.Len(); i++ {
-				rec := request.list.At(i).(model.Model)
-
-				if keyHasSeparator(rec, keyFields) {
-					return ErrKeyHasSeparator
-				}
-
-				id := keyValueOf(rec, keyFields)
-
-				if id == "" {
-					if len(keyFields) > 1 {
-						return &model.FieldError{Field: schemaFields[keyFields[0]].Name, Err: model.Invalid("required")}
-					}
-					id = entity.Store.NewID()
-					setTextField(rec, keyFields[0], id)
-				} else {
-					stored := entity.NewList().Append().(model.Model)
-					if err := tx.ReadOne(stored, id); err == nil {
-						if err := tx.ReadOne(rec, id); err != nil {
-							return err
-						}
-						alreadyStored[i] = true
-						continue
-					} else if model.KindOf(err) != model.ErrorNotFound {
-						return err
-					}
-				}
-
-				if revisionField >= 0 {
-					setIntField(rec, revisionField, 1)
-				}
-				if createdAtField >= 0 {
-					setIntField(rec, createdAtField, now)
-				}
-				if updatedAtField >= 0 {
-					setIntField(rec, updatedAtField, now)
-				}
-
-				answer := ApplyAndPublish() // a HaveNoBusinessRule action is plain storage: it always announces
-				if entity.Create != nil {
-					res, err := entity.Create(currentUser, tx, rec)
-					if err != nil {
-						return err
-					}
-					if !res.valid() {
-						return ErrNoAnswer
-					}
-					answer = res
-				}
-				replies, err := enqueueCalls(entity, tx, publisher, rec, id, schemaFields, answer)
+				res, err := c.createOne(tx, currentUser, request.list.At(i).(model.Model), now, nil)
 				if err != nil {
 					return err
 				}
-				allReplies = append(allReplies, replies...)
-				if err := tx.Create(rec); err != nil {
-					if storage.IsDuplicate(err) {
-						return ErrAlreadyExists
-					}
-					return err
-				}
-				ruleAnswers[i] = answer
+				results[i] = res
+				allReplies = append(allReplies, res.replies...)
 			}
 			return nil
 		})
@@ -111,11 +141,11 @@ func createRecordsHandler(module string, entity StoredEntity, publisher eventPub
 		}
 
 		for i := 0; i < request.list.Len(); i++ {
-			if !alreadyStored[i] && ruleAnswers[i].publish {
-				publisher.publish(model.Create, &Change{Record: request.list.At(i).(model.Model)})
+			if !results[i].alreadyStored && results[i].answer.publish {
+				c.publisher.publish(model.Create, &Change{Record: request.list.At(i).(model.Model)})
 			}
 		}
-		executeReplies(entity, currentUser, allReplies)
+		executeReplies(c.entity, currentUser, allReplies)
 
 		last := request.list.At(request.list.Len() - 1).(model.Encodable)
 		if err := ctx.Encode(last); err != nil {
