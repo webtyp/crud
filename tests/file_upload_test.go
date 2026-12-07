@@ -371,3 +371,56 @@ func TestFile_LoopbackSendFileStoresTheFile(t *testing.T) {
 		t.Fatalf("file %q: err %v, equal %v", got.Logo, err, bytes.Equal(stored, data))
 	}
 }
+
+// scanRec is logoRec with a plain text key (no AutoInc), as an app's entities declare it: the client usually mints
+// the id; for a file, the server may.
+type scanRec struct{ logoRec }
+
+func (m *scanRec) Schema() []model.Field {
+	s := m.logoRec.Schema()
+	s[0] = model.Field{Name: "id", Type: model.Text(), DB: &model.FieldDB{PK: true}}
+	return s
+}
+
+type scanList []scanRec
+
+func (l *scanList) Append() model.Fielder  { *l = append(*l, scanRec{}); return &(*l)[len(*l)-1] }
+func (l *scanList) Len() int               { return len(*l) }
+func (l *scanList) At(i int) model.Fielder { return &(*l)[i] }
+func (l *scanList) EncodeFields(w model.FieldWriter) {
+	a := w.Array("records", len(*l))
+	for i := range *l {
+		a.Object(&(*l)[i])
+	}
+}
+func (l *scanList) DecodeFields(r model.FieldReader) {}
+func (l *scanList) IsNil() bool                      { return l == nil }
+
+// A file sent without an id gets one from the server, as its file key does: each dropped file is a new row and the
+// browser has no id to give it.
+func TestFile_ServerGivesTheIdWhenNoneIsSent(t *testing.T) {
+	files := &keptFiles{Files: mem.New()}
+	store := newMemStore()
+	crud.SetDefaultFiles(files)
+	t.Cleanup(func() { crud.SetDefaultFiles(nil) })
+	caller := crud.LoopbackActingAs(nil, "u1", &testModule{table: crud.StoredEntity{
+		Model:   &scanRec{},
+		NewList: func() model.ModelSlice { return &scanList{} },
+		Store:   store,
+		Rules:   declareRules(model.AllActions, 0),
+	}})
+	var got scanRec
+	var callErr error
+	caller.(router.FileSender).SendFile(router.Operation{Module: "tmod", Entity: "logo", Action: model.Create}, &scanRec{logoRec{Name: "Clinic"}}, pngBytes(32), &got, func(err error) { callErr = err })
+
+	if callErr != nil {
+		t.Fatalf("a file without an id must be stored, got %v", callErr)
+	}
+	if got.ID == "" {
+		t.Fatal("the answer must carry the id the server gave")
+	}
+	var stored scanRec
+	if err := store.ReadOne(&stored, got.ID); err != nil || stored.Name != "Clinic" {
+		t.Fatalf("the row must be stored under %q: %+v, %v", got.ID, stored, err)
+	}
+}

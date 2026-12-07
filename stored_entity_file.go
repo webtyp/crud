@@ -40,6 +40,9 @@ func createFileHandler(module string, c *recordCreator, meta fileMetaFields) fun
 			c.publisher.rejected(ctx, ErrHiddenField)
 			return
 		}
+		if len(c.keyFields) == 1 && keyValueOf(rec, c.keyFields) == "" { // each dropped file is a new row: the browser has no id to give it
+			setTextField(rec, c.keyFields[0], c.entity.Store.NewID())
+		}
 		fileKey := c.entity.Store.NewID() + detected.Ext
 		meta.set(rec, fileKey, detected.MIME, len(data))
 		if err := model.ValidateInput(model.ActionCreate, rec); err != nil {
