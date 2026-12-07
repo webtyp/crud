@@ -114,6 +114,10 @@ func (r *operationMounter) AddReadOnlyEntity(m model.ModuleNaming, newFilter fun
 			router.WriteError(ctx, err)
 			return
 		}
+		if list == nil || list.IsNil() {
+			router.WriteError(ctx, ErrNoList)
+			return
+		}
 		if enc, ok := list.(model.Encodable); ok {
 			if err := ctx.Encode(enc); err != nil {
 				router.WriteError(ctx, err)

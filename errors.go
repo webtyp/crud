@@ -26,6 +26,7 @@ type ruleError string
 func (e ruleError) Error() string { return string(e) }
 
 const ErrNoAnswer ruleError = "crud: the rule answered nothing; return crud.ApplyAndPublish or crud.ApplyWithoutPublishing with a nil error, or return an error"
+const ErrNoList ruleError = "crud: the read answered no list; return an empty list when there are no rows, or return an error"
 const ErrUndeclaredCall ruleError = "crud: external call requested by rule is not declared in entity Definition.ExternalCalls"
 const ErrNoCallQueue mountError = "crud: entity requested external calls but no CallQueue was provided; pass CallQueue to crud.MountWithQueue or StoredEntity.Queue"
 

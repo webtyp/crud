@@ -12,6 +12,7 @@
 | [TestRead_FilterInvalidIs400](../tests/filter_test.go) | Invalid typed read filter returns 400 ErrInvalid |
 | [TestMount_FilterWithTenantFails](../tests/client_tenant_test.go) | A read filter with tenant_id fails to mount: the tenant is never the caller's (audit A6) |
 | [TestRead_NilFilter](../tests/filter_test.go) | Module with nil newFilter receives nil filter in read callback |
+| [TestRead_NilListIsRefused](../tests/filter_test.go) | A read that answers nil instead of a list is refused (ErrNoList), an unwritten rule never looks like an empty list |
 | [TestStoredEntity_NothingAllowedFailsMount](../tests/stored_entity_test.go) | model with `Allow() == 0` → `crud.Mount` returns `ErrNothingAllowed` |
 | [TestStoredEntity_NotAllowedActionDoesNotExist](../tests/stored_entity_test.go) | `Allow: Create|Read` → unmounted action cannot be reached |
 | [TestStoredEntity_HookWithoutActionFailsMount](../tests/stored_entity_test.go) | hook provided for action not declared in Allow fails mount |

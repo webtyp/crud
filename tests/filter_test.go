@@ -118,3 +118,30 @@ func TestRead_NilFilter(t *testing.T) {
 		t.Fatalf("expected nil filter received, got %+v", mod.received)
 	}
 }
+
+// nilListModule's read answers nil instead of a list: a rule left unwritten.
+type nilListModule struct{}
+
+func (m *nilListModule) ModelName() string { return "nillist" }
+func (m *nilListModule) MountOperations(reg crud.Registry) {
+	reg.AddReadOnlyEntity(&mockRecord{}, nil, func(c crud.CurrentUser, args crud.ReadArgs, filter model.Model) (model.ModelSlice, error) {
+		return nil, nil
+	})
+}
+func (m *nilListModule) Definition() model.ModuleDefinition {
+	return model.ModuleDefinition{Name: "nillist", Entities: []model.Definition{{
+		Name: "mock", Wire: true, Allow: model.Read, Rules: model.Rules{Read: model.AddMyBusinessRule}}}}
+}
+
+func TestRead_NilListIsRefused(t *testing.T) {
+	caller := crud.Loopback(nil, &nilListModule{})
+	var out mockRecordList
+	var err error
+	caller.Call(router.Operation{Module: "nillist", Entity: "mock", Action: model.Read}, &crud.ReadArgs{}, &out, func(e error) { err = e })
+	if err == nil {
+		t.Fatal("a read that answers nil must be refused, got no error")
+	}
+	if strings.Contains(err.Error(), "answered no list") {
+		t.Errorf("generic client error must not leak internal detail, got %v", err)
+	}
+}
