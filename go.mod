@@ -21,6 +21,6 @@ require (
 	webtyp.com/calendar v0.1.0 // indirect
 	webtyp.com/country v0.0.2 // indirect
 	webtyp.com/escape v0.1.0 // indirect
-	webtyp.com/lang v0.1.24 // indirect
+	webtyp.com/lang v0.1.25 // indirect
 	webtyp.com/msgtype v0.1.2 // indirect
 )
