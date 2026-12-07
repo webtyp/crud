@@ -192,21 +192,39 @@ func (c *loopbackCaller) Dispatch(op router.Operation, args model.Encodable) {
 	c.Call(op, args, nil, nil)
 }
 
+// FetchFile downloads a file in process, through the entity's file operation, as rpc does over HTTP.
+func (c *loopbackCaller) FetchFile(op router.Operation, id string, done func(file []byte, mime string, err error)) {
+	entry, ok := c.reg.find(op)
+	if !ok {
+		done(nil, "", fmt.Err("loopback", "unknown", "operation", op.String()))
+		return
+	}
+	ctx := &loopbackContext{rawQuery: "id=" + router.QueryEscape(id), userID: c.userID, use: c.use, ownedIDs: c.ownedIDs}
+	entry.h(ctx)
+	if ctx.status >= 400 {
+		done(nil, "", newLoopbackError(ctx.status, ctx.out))
+		return
+	}
+	done(ctx.out, ctx.contentType, nil)
+}
+
 var _ router.Caller = (*loopbackCaller)(nil)
 var _ router.FileSender = (*loopbackCaller)(nil)
+var _ router.FileFetcher = (*loopbackCaller)(nil)
 
 var _ router.Context = (*loopbackContext)(nil)
 
 type loopbackContext struct {
-	body      []byte
-	rawQuery  string
-	out       []byte
-	status    int
-	values    []fmt.KeyValue
-	userID    string
-	assurance model.Assurance
-	use       model.ModuleUse
-	ownedIDs  []string
+	contentType string // the Content-Type a handler set: what FetchFile answers with the bytes
+	body        []byte
+	rawQuery    string
+	out         []byte
+	status      int
+	values      []fmt.KeyValue
+	userID      string
+	assurance   model.Assurance
+	use         model.ModuleUse
+	ownedIDs    []string
 }
 
 func (c *loopbackContext) ModuleUse() model.ModuleUse { return c.use }
@@ -220,8 +238,12 @@ func (c *loopbackContext) RawQuery() string { return c.rawQuery }
 
 func (c *loopbackContext) Body() []byte              { return c.body }
 func (c *loopbackContext) GetHeader(_ string) string { return "" }
-func (c *loopbackContext) SetHeader(_, _ string)     {}
-func (c *loopbackContext) WriteStatus(code int)      { c.status = code }
+func (c *loopbackContext) SetHeader(key, value string) {
+	if key == router.HeaderContentType {
+		c.contentType = value
+	}
+}
+func (c *loopbackContext) WriteStatus(code int) { c.status = code }
 func (c *loopbackContext) Write(b []byte) (int, error) {
 	c.out = append(c.out, b...)
 	return len(b), nil

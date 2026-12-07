@@ -455,3 +455,34 @@ func TestFile_DownloadFollowsTheReadRule(t *testing.T) {
 		t.Fatalf("a file whose record the rule lists is served, got %d", ctx.Status)
 	}
 }
+
+// The loopback downloads what it uploaded, through the same file operation rpc reaches over HTTP: the screen code is
+// the same in a demo and in the app.
+func TestFile_LoopbackFetchFileReturnsTheBytes(t *testing.T) {
+	files := &keptFiles{Files: mem.New()}
+	crud.SetDefaultFiles(files)
+	t.Cleanup(func() { crud.SetDefaultFiles(nil) })
+	caller := crud.LoopbackActingAs(nil, "u1", &testModule{table: crud.StoredEntity{
+		Model:   &scanRec{},
+		NewList: func() model.ModelSlice { return &scanList{} },
+		Store:   newMemStore(),
+		Rules:   declareRules(model.AllActions, 0),
+	}})
+	data := pngBytes(48)
+	var saved scanRec
+	caller.(router.FileSender).SendFile(router.Operation{Module: "tmod", Entity: "logo", Action: model.Create}, &scanRec{logoRec{Name: "Clinic"}}, data, &saved, func(err error) {
+		if err != nil {
+			t.Fatalf("SendFile: %v", err)
+		}
+	})
+
+	var file []byte
+	var mime string
+	var err error
+	caller.(router.FileFetcher).FetchFile(router.Operation{Module: "tmod", Entity: "logo" + crud.FileOperationSuffix, Action: model.Read}, saved.ID, func(f []byte, m string, e error) {
+		file, mime, err = f, m, e
+	})
+	if err != nil || !bytes.Equal(file, data) || mime != "image/png" {
+		t.Fatalf("FetchFile = %d bytes, %q, %v; want the 48 uploaded bytes, image/png", len(file), mime, err)
+	}
+}
