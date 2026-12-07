@@ -99,6 +99,7 @@
 | [TestRecordOwner_DefaultUseResolverFillsCurrentUserPerModule](../tests/record_owner_test.go) | SetDefaultUseResolver fills CurrentUser.Use per module when the context does not already carry one. |
 | [TestWrite_RejectedInputIsASecurityEvent](../tests/rejected_write_test.go) | a write that breaks the declared shape is refused and reported as input_validation_fail with who and the entity |
 | [TestFile_CreateStoresKeyTypeAndSize](../tests/file_upload_test.go) | a PNG body with `?name=Clinic` stores the record with a server key ending `.png`, `logo_type` = `image/png`, `logo_size` = 100, and the bytes in the files store |
+| [TestFile_LoopbackSendFileStoresTheFile](../tests/file_upload_test.go) | the loopback uploads as rpc does: fields in the query, file in the body |
 | [TestFile_ClientCannotChooseTheKey](../tests/file_upload_test.go) | a `logo=../other.png` in the query is overwritten by the key the server mints |
 | [TestFile_RejectsWrongType](../tests/file_upload_test.go) | PDF bytes to an image field → 400 `ErrFileRejected`, nothing stored |
 | [TestFile_RejectsTooLarge](../tests/file_upload_test.go) | 2000 bytes to a 1024-byte field → 400 `ErrFileTooLarge` |

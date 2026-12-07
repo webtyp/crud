@@ -9,7 +9,7 @@ import (
 	"webtyp.com/input"
 	"webtyp.com/model"
 	"webtyp.com/router"
-	"webtyp.com/router/mock"
+	"webtyp.com/router/backend/mock"
 )
 
 // logoRec is an entity with one file field (an image up to 1024 bytes) and its two optional columns.
@@ -336,5 +336,38 @@ func TestMount_TwoFileFieldsRefused(t *testing.T) {
 
 	if err == nil || err.Error() != string(crud.ErrTwoFileFields) {
 		t.Fatalf("err = %v, want %q", err, crud.ErrTwoFileFields)
+	}
+}
+
+// The loopback uploads like rpc does over HTTP: the record's fields as the query, the file as the body.
+func TestFile_LoopbackSendFileStoresTheFile(t *testing.T) {
+	files := &keptFiles{Files: mem.New()}
+	store := newMemStore()
+	crud.SetDefaultFiles(files)
+	t.Cleanup(func() { crud.SetDefaultFiles(nil) })
+	caller := crud.LoopbackActingAs(nil, "u1", &testModule{table: crud.StoredEntity{
+		Model:   &logoRec{},
+		NewList: func() model.ModelSlice { return &logoList{} },
+		Store:   store,
+		Rules:   declareRules(model.AllActions, 0),
+	}})
+	sender, ok := caller.(router.FileSender)
+	if !ok {
+		t.Fatal("the loopback must be a router.FileSender")
+	}
+	data := pngBytes(64)
+	var got logoRec
+	var callErr error
+	sender.SendFile(router.Operation{Module: "tmod", Entity: "logo", Action: model.Create}, &logoRec{ID: "r1", Name: "Clinic"}, data, &got, func(err error) { callErr = err })
+
+	if callErr != nil {
+		t.Fatalf("SendFile: %v", callErr)
+	}
+	if got.ID != "r1" || got.Name != "Clinic" || got.LogoType != "image/png" || got.LogoSize != 64 {
+		t.Fatalf("answered record = %+v, want r1, Clinic, image/png, 64", got)
+	}
+	stored, err := files.ReadFile(got.Logo)
+	if err != nil || !bytes.Equal(stored, data) {
+		t.Fatalf("file %q: err %v, equal %v", got.Logo, err, bytes.Equal(stored, data))
 	}
 }

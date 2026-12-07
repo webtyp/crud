@@ -136,6 +136,36 @@ func (c *loopbackCaller) Call(op router.Operation, args model.Encodable, into mo
 	}
 
 	ctx := &loopbackContext{body: buf, userID: c.userID, use: c.use, ownedIDs: c.ownedIDs}
+	c.serve(entry, ctx, into, done)
+}
+
+// SendFile is the Create of an entity with a file field, in process: fields travel as the query and the file as the
+// body, exactly as rpc sends them over HTTP, so a screen uploads the same way in a demo and in the app.
+func (c *loopbackCaller) SendFile(op router.Operation, fields model.Encodable, file []byte, into model.Decodable, done func(err error)) {
+	entry, ok := c.reg.find(op)
+	if !ok {
+		if done != nil {
+			done(fmt.Err("loopback", "unknown", "operation", op.String()))
+		}
+		return
+	}
+	query := ""
+	if fields != nil && !model.IsNil(fields) {
+		q, err := router.EncodeQuery(fields)
+		if err != nil {
+			if done != nil {
+				done(err)
+			}
+			return
+		}
+		query = q
+	}
+	ctx := &loopbackContext{body: file, rawQuery: query, userID: c.userID, use: c.use, ownedIDs: c.ownedIDs}
+	c.serve(entry, ctx, into, done)
+}
+
+// serve runs the handler on ctx and reports its answer: an error status as an error, a body decoded into into.
+func (c *loopbackCaller) serve(entry loopbackOperation, ctx *loopbackContext, into model.Decodable, done func(err error)) {
 	entry.h(ctx)
 
 	if ctx.status >= 400 {
@@ -163,11 +193,13 @@ func (c *loopbackCaller) Dispatch(op router.Operation, args model.Encodable) {
 }
 
 var _ router.Caller = (*loopbackCaller)(nil)
+var _ router.FileSender = (*loopbackCaller)(nil)
 
 var _ router.Context = (*loopbackContext)(nil)
 
 type loopbackContext struct {
 	body      []byte
+	rawQuery  string
 	out       []byte
 	status    int
 	values    []fmt.KeyValue
@@ -180,11 +212,11 @@ type loopbackContext struct {
 func (c *loopbackContext) ModuleUse() model.ModuleUse { return c.use }
 func (c *loopbackContext) OwnedRecordIDs() []string   { return c.ownedIDs }
 
-func (c *loopbackContext) Method() string            { return "" }
-func (c *loopbackContext) Path() string              { return "" }
+func (c *loopbackContext) Method() string { return "" }
+func (c *loopbackContext) Path() string   { return "" }
 
-// RawQuery is empty: a loopback call has no URL, its arguments travel in the body.
-func (c *loopbackContext) RawQuery() string { return "" }
+// RawQuery is empty for Call (its arguments travel in the body) and holds the record's fields for SendFile.
+func (c *loopbackContext) RawQuery() string { return c.rawQuery }
 
 func (c *loopbackContext) Body() []byte              { return c.body }
 func (c *loopbackContext) GetHeader(_ string) string { return "" }
@@ -197,11 +229,9 @@ func (c *loopbackContext) Write(b []byte) (int, error) {
 func (c *loopbackContext) SetValue(key, value string) {
 	c.values = append(c.values, fmt.KeyValue{Key: key, Value: value})
 }
-func (c *loopbackContext) Param(_ string) string                 { return "" }
-func (c *loopbackContext) SetCookie(_ router.Cookie)             {}
-func (c *loopbackContext) Cookie(_ string) (router.Cookie, bool) { return router.Cookie{}, false }
-func (c *loopbackContext) SetUserID(id string)                   { c.userID = id }
-func (c *loopbackContext) UserID() string                        { return c.userID }
+func (c *loopbackContext) Param(_ string) string { return "" }
+func (c *loopbackContext) SetUserID(id string)   { c.userID = id }
+func (c *loopbackContext) UserID() string        { return c.userID }
 
 func (c *loopbackContext) SetAssurance(a model.Assurance) { c.assurance = a }
 func (c *loopbackContext) Assurance() model.Assurance {
