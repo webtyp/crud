@@ -8,6 +8,7 @@ import (
 	"webtyp.com/files/mem"
 	"webtyp.com/input"
 	"webtyp.com/model"
+	"webtyp.com/storage"
 	"webtyp.com/router"
 	"webtyp.com/router/backend/mock"
 )
@@ -422,5 +423,35 @@ func TestFile_ServerGivesTheIdWhenNoneIsSent(t *testing.T) {
 	var stored scanRec
 	if err := store.ReadOne(&stored, got.ID); err != nil || stored.Name != "Clinic" {
 		t.Fatalf("the row must be stored under %q: %+v, %v", got.ID, stored, err)
+	}
+}
+
+// A file is downloaded only when the entity's Read rule would list its record: whoever cannot see the record cannot
+// fetch its bytes by guessing the id.
+func TestFile_DownloadFollowsTheReadRule(t *testing.T) {
+	reg := &handlerRouter{}
+	files := &keptFiles{Files: mem.New()}
+	crud.SetDefaultFiles(files)
+	t.Cleanup(func() { crud.SetDefaultFiles(nil) })
+	err := crud.Mount(reg, nil, nil, &testModule{table: crud.StoredEntity{
+		Model:   &logoRec{},
+		NewList: func() model.ModelSlice { return &logoList{} },
+		Store:   newMemStore(),
+		Rules:   declareRules(model.AllActions, model.Read),
+		Search: func(c crud.CurrentUser, _ model.Model) ([]storage.Condition, error) {
+			return []storage.Condition{storage.Eq("name", "Mine")}, nil // this user sees only "Mine"
+		},
+	}})
+	if err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	reg.serve(t, "logo", model.Create, "/x?id=r1&name=Other", pngBytes(32))
+	reg.serve(t, "logo", model.Create, "/x?id=r2&name=Mine", pngBytes(32))
+
+	if ctx := reg.serve(t, "logo"+crud.FileOperationSuffix, model.Read, "/x?id=r1", nil); ctx.Status != 404 {
+		t.Fatalf("a file whose record the rule hides must answer 404, got %d", ctx.Status)
+	}
+	if ctx := reg.serve(t, "logo"+crud.FileOperationSuffix, model.Read, "/x?id=r2", nil); ctx.Status != 200 {
+		t.Fatalf("a file whose record the rule lists is served, got %d", ctx.Status)
 	}
 }

@@ -89,7 +89,7 @@ type fileArgs struct{ id string }
 func (a *fileArgs) DecodeFields(r model.FieldReader) { a.id, _ = r.String("id") }
 
 // downloadFileHandler serves the bytes of a record's file with the type read from the bytes when they were stored.
-// It uses the entity's Read permission: whoever may read the record may read its file.
+// It uses the entity's Read permission and its Read rule: whoever may list the record may read its file.
 func downloadFileHandler(module string, entity StoredEntity, store FileStore, schemaFields []model.Field, meta fileMetaFields) func(ctx router.Context) {
 	return func(ctx router.Context) {
 		var args fileArgs
@@ -99,7 +99,7 @@ func downloadFileHandler(module string, entity StoredEntity, store FileStore, sc
 			return
 		}
 		row := entity.NewList().Append().(model.Model)
-		if err := entity.Store.ReadOne(row, args.id); err != nil {
+		if err := readVisible(ctx, module, entity, schemaFields, args.id, row); err != nil { // whoever cannot list the record cannot fetch its file
 			router.WriteError(ctx, err)
 			return
 		}

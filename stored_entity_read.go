@@ -22,14 +22,9 @@ func readRecordsHandler(module string, entity StoredEntity, schemaFields []model
 		}
 
 		if args.ID != "" {
-			row := entity.NewList().Append().(model.Model)
-			if err := entity.Store.ReadOne(row, args.ID); err != nil {
-				router.WriteError(ctx, err)
-				return
-			}
 			list := entity.NewList()
 			r2 := list.Append().(model.Model)
-			if err := entity.Store.ReadOne(r2, args.ID); err != nil {
+			if err := readVisible(ctx, module, entity, schemaFields, args.ID, r2); err != nil {
 				router.WriteError(ctx, err)
 				return
 			}

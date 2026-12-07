@@ -26,6 +26,7 @@
 | [TestStoredEntity_SearchReceivesTheFilterAsAnEntityRecord](../tests/stored_entity_test.go) | the `Search` rule gets a record of the entity with only the fields the caller sent (the entity is its own filter) |
 | [TestStoredEntity_FilterNeedsNoRequiredField](../tests/stored_entity_test.go) | an empty or partial filter is valid even when the entity has a required key or a NotNull field |
 | [TestStoredEntity_SearchRunsWithoutText](../tests/stored_entity_test.go) | the `Search` rule runs on every read, with `text == ""` when none was sent |
+| [TestStoredEntity_ReadByIDFollowsTheReadRule](../tests/stored_entity_test.go) | reading by id answers only a record the Read rule would list; the rule gets the stored record as its filter |
 | [TestStoredEntity_SearchHookOrIsRejected](../tests/stored_entity_test.go) | `Search` returns `storage.Or(storage.Eq(...))` → `ErrOrCondition` |
 | [TestStoredEntity_CompositeKeyRoundTrip](../tests/stored_entity_test.go) | composite key round trips properly |
 | [TestStoredEntity_CompositeKeyPartRequired](../tests/stored_entity_test.go) | composite key parts are required |
@@ -108,6 +109,7 @@
 | [TestFile_RetriedCreateKeepsTheFirstFile](../tests/file_upload_test.go) | a second Create with the same id answers the stored record (a retry, like any Create); the first file stays, no second file is written |
 | [TestFile_DownloadReturnsBytesWithNosniff](../tests/file_upload_test.go) | download answers the same bytes with `Content-Type: image/png`, `X-Content-Type-Options: nosniff`, `Content-Disposition: inline` |
 | [TestFile_DownloadUnknownRecordIsNotFound](../tests/file_upload_test.go) | download of an id that does not exist → 404 |
+| [TestFile_DownloadFollowsTheReadRule](../tests/file_upload_test.go) | a file whose record the Read rule hides answers 404; one it lists is served |
 | [TestFile_DeleteRemovesBytes](../tests/file_upload_test.go) | deleting the record removes its file after the commit |
 | [TestMount_FileEntityNeedsStore](../tests/file_upload_test.go) | an entity with a file field and no `Files` fails to mount with `ErrNoFileStore` |
 | [TestMount_TwoFileFieldsRefused](../tests/file_upload_test.go) | a second file field fails to mount with `ErrTwoFileFields` |

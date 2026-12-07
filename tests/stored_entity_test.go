@@ -643,3 +643,38 @@ func TestStoredEntity_ServerOnlyRejected(t *testing.T) {
 		t.Errorf("expected ErrServerOnlyField, got %v", err)
 	}
 }
+
+// Reading one record by id follows the same Read rule as a list: a record the rule would never list is not found.
+// The rule gets the stored record as its filter, so a rule that needs a filter field (the patient, the visit) has it.
+func TestStoredEntity_ReadByIDFollowsTheReadRule(t *testing.T) {
+	store := newMemStore()
+	store.Create(&tRec{ID: "1", Name: "Ana"})
+	store.Create(&tRec{ID: "2", Name: "Bruno"})
+	var filters []string
+	mod := &testModule{table: crud.StoredEntity{
+		Model:   &tRec{},
+		NewList: func() model.ModelSlice { return &tRecList{} },
+		Store:   store,
+		Rules:   declareRules(model.AllActions, model.Read),
+		Search: func(c crud.CurrentUser, filter model.Model) ([]storage.Condition, error) {
+			filters = append(filters, filter.(*tRec).Name)
+			return []storage.Condition{storage.Eq("name", "Ana")}, nil // this user sees only Ana
+		},
+	}}
+	caller := crud.LoopbackActingAs(nil, "u1", mod)
+
+	var hidden tRecList
+	var err error
+	caller.Call(operationOf(model.Read), &crud.ReadArgs{ID: "2"}, &hidden, func(e error) { err = e })
+	if err == nil || len(hidden) != 0 {
+		t.Fatalf("a record the rule never lists must not be read by its id; got %v, err %v", hidden, err)
+	}
+	var seen tRecList
+	caller.Call(operationOf(model.Read), &crud.ReadArgs{ID: "1"}, &seen, func(e error) { err = e })
+	if err != nil || len(seen) != 1 || seen[0].Name != "Ana" {
+		t.Fatalf("a record the rule lists is read by its id; got %v, err %v", seen, err)
+	}
+	if len(filters) != 2 || filters[0] != "Bruno" || filters[1] != "Ana" {
+		t.Errorf("the rule must get each stored record as its filter, got %v", filters)
+	}
+}
