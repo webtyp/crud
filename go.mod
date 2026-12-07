@@ -4,7 +4,7 @@ go 1.26.8
 
 require (
 	webtyp.com/definitioncheck v0.0.3
-	webtyp.com/events v0.1.15
+	webtyp.com/events v0.1.17
 	webtyp.com/files v0.0.4
 	webtyp.com/filetype v0.1.3
 	webtyp.com/fmt v1.0.4
