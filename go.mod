@@ -6,7 +6,7 @@ require (
 	webtyp.com/definitioncheck v0.0.14
 	webtyp.com/events v0.1.17
 	webtyp.com/files v0.0.4
-	webtyp.com/filetype v0.1.4
+	webtyp.com/filetype v0.1.5
 	webtyp.com/fmt v1.0.4
 	webtyp.com/input v0.2.9
 	webtyp.com/json v0.5.40
