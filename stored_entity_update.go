@@ -8,7 +8,7 @@ import (
 	"webtyp.com/time"
 )
 
-func updateRecordsHandler(module string, entity StoredEntity, publisher eventPublisher, schemaFields []model.Field, keyFields []int, updatedAtField, revisionField int) func(ctx router.Context) {
+func updateRecordsHandler(module string, entity StoredEntity, publisher eventPublisher, schemaFields []model.Field, keyFields []int, updatedAtField, revisionField int, hist *history) func(ctx router.Context) {
 	return func(ctx router.Context) {
 		request := UpdateArgs{Record: entity.NewList().Append().(model.Model)}
 		if err := ctx.Decode(&request); err != nil {
@@ -73,12 +73,22 @@ func updateRecordsHandler(module string, entity StoredEntity, publisher eventPub
 
 		ruleAnswers := make([]RuleAnswer, len(request.IDs))
 		var allReplies []pendingReply
-		simple := len(request.IDs) == 1 && entity.Update == nil
+		w := writtenOf(ctx, int64(time.NowNano()))
+		simple := len(request.IDs) == 1 && entity.Update == nil && hist == nil
 		err := runWrite(entity.Store, simple, func(tx Tx) error {
 			for i, id := range request.IDs {
 				old := entity.NewList().Append().(model.Model)
 				if err := tx.ReadOne(old, id); err != nil {
 					return err
+				}
+				apply := fields
+				var late []string
+				if hist != nil {
+					var err error
+					if late, err = hist.late(tx, id, w.at, request.Fields); err != nil {
+						return err
+					}
+					apply = without(fields, late)
 				}
 				next := request.Record
 				if err := setKeyValue(next, keyFields, id); err != nil {
@@ -127,11 +137,16 @@ func updateRecordsHandler(module string, entity StoredEntity, publisher eventPub
 						return ErrConflict
 					}
 				} else {
-					if err := tx.UpdateFields(next, id, fields); err != nil {
+					if err := tx.UpdateFields(next, id, apply); err != nil {
 						if storage.IsDuplicate(err) {
 							return ErrAlreadyExists
 						}
 						return err
+					}
+					if hist != nil {
+						if err := hist.record(tx, versionUpdate, id, currentUser.UserID, w, request.Fields, late, next, int64(time.NowNano())); err != nil {
+							return err
+						}
 					}
 				}
 				ruleAnswers[i] = answer

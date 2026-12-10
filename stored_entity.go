@@ -1,29 +1,29 @@
 package crud
 
 import (
+	"webtyp.com/definitioncheck"
 	"webtyp.com/fmt"
 	"webtyp.com/model"
-	"webtyp.com/definitioncheck"
 	"webtyp.com/router"
 )
 
 const (
-	ErrNothingAllowed mountError = "crud: StoredEntity for a model that allows nothing; set Allow in its model.Definition"
-	ErrNoStore        mountError = "crud: StoredEntity without a Store; pass orm.TenantStore(db, tenantID, ids)"
-	ErrHookWithoutAction mountError = "crud: a rule is set for an action the model does not allow"
-	ErrNoPrimaryKey   mountError = "crud: StoredEntity model has no primary key field"
-	ErrStampNotInt    mountError = "crud: created_at/updated_at must be an int64 nanosecond field"
-	ErrKeyKind        mountError = "crud: a primary key field must be text or int64"
-	ErrNoConditionalUpdate mountError = "crud: StoredEntity declares a Revision field but its Store cannot update conditionally; use orm.TenantStore or implement crud.ConditionalUpdater"
-	ErrKeyHasSeparator model.Invalid = "crud: a key value cannot contain /"
-	ErrBatchNotAtomic  model.Invalid = "crud: the resource saves one record at a time; send one record per request"
-	ErrOrCondition     model.Invalid = "crud: a search returned an OR condition; conditions are not grouped, so an OR could read other tenants' rows — return AND conditions only"
-	ErrNoSearchField   model.Invalid = "crud: the entity has no searchable field"
-	ErrSearchFirstWithoutText mountError = "crud: the model lists only after a search but no field enters text_search; give it an input.Text, Phone, Email or Rut field"
+	ErrNothingAllowed         mountError    = "crud: StoredEntity for a model that allows nothing; set Allow in its model.Definition"
+	ErrNoStore                mountError    = "crud: StoredEntity without a Store; pass orm.TenantStore(db, tenantID, ids)"
+	ErrHookWithoutAction      mountError    = "crud: a rule is set for an action the model does not allow"
+	ErrNoPrimaryKey           mountError    = "crud: StoredEntity model has no primary key field"
+	ErrStampNotInt            mountError    = "crud: created_at/updated_at must be an int64 nanosecond field"
+	ErrKeyKind                mountError    = "crud: a primary key field must be text or int64"
+	ErrNoConditionalUpdate    mountError    = "crud: StoredEntity declares a Revision field but its Store cannot update conditionally; use orm.TenantStore or implement crud.ConditionalUpdater"
+	ErrKeyHasSeparator        model.Invalid = "crud: a key value cannot contain /"
+	ErrBatchNotAtomic         model.Invalid = "crud: the resource saves one record at a time; send one record per request"
+	ErrOrCondition            model.Invalid = "crud: a search returned an OR condition; conditions are not grouped, so an OR could read other tenants' rows — return AND conditions only"
+	ErrNoSearchField          model.Invalid = "crud: the entity has no searchable field"
+	ErrSearchFirstWithoutText mountError    = "crud: the model lists only after a search but no field enters text_search; give it an input.Text, Phone, Email or Rut field"
 
 	//lang:ignore
-	ErrAfter = "crud: After pages "
-	ErrAfterWithOrder  model.Invalid = ErrAfter + "by primary key; it cannot be combined with another Order"
+	ErrAfter                           = "crud: After pages "
+	ErrAfterWithOrder    model.Invalid = ErrAfter + "by primary key; it cannot be combined with another Order"
 	ErrAfterCompositeKey model.Invalid = ErrAfter + "by a single-column key; list the entity whole (its screen uses view.Page{First: view.All})"
 
 	FieldCreatedAt = "created_at"
@@ -149,6 +149,11 @@ func (r *operationMounter) AddStoredEntity(entity StoredEntity) {
 	}
 
 	revisionField := revisionFieldIndex(schemaFields)
+	hist, err := historyOf(entity, revisionField)
+	if err != nil {
+		r.failMount(err)
+		return
+	}
 	if revisionField >= 0 {
 		if _, ok := entity.Store.(ConditionalUpdater); !ok {
 			r.failMount(ErrNoConditionalUpdate)
@@ -180,23 +185,27 @@ func (r *operationMounter) AddStoredEntity(entity StoredEntity) {
 
 		var actionStr string
 		switch action {
-		case model.Create: actionStr = "Create"
-		case model.Read: actionStr = "Read"
-		case model.Update: actionStr = "Update"
-		case model.Delete: actionStr = "Delete"
+		case model.Create:
+			actionStr = "Create"
+		case model.Read:
+			actionStr = "Read"
+		case model.Update:
+			actionStr = "Update"
+		case model.Delete:
+			actionStr = "Delete"
 		}
 		rt.Describe(actionStr + " " + modelName)
 	}
 
 	creator := &recordCreator{entity: entity, publisher: publisher, schemaFields: schemaFields, keyFields: keyFields,
-		createdAtField: createdAtField, updatedAtField: updatedAtField, revisionField: revisionField, files: files}
+		createdAtField: createdAtField, updatedAtField: updatedAtField, revisionField: revisionField, files: files, hist: hist}
 	if fileIdx >= 0 {
 		mountAction(model.Create, createFileHandler(r.module, creator, meta))
 	} else {
 		mountAction(model.Create, createRecordsHandler(r.module, creator))
 	}
-	mountAction(model.Update, updateRecordsHandler(r.module, entity, publisher, schemaFields, keyFields, updatedAtField, revisionField))
-	mountAction(model.Delete, deleteRecordsHandler(r.module, entity, publisher, keyFields, files, fileIdx))
+	mountAction(model.Update, updateRecordsHandler(r.module, entity, publisher, schemaFields, keyFields, updatedAtField, revisionField, hist))
+	mountAction(model.Delete, deleteRecordsHandler(r.module, entity, publisher, keyFields, files, fileIdx, hist))
 	mountAction(model.Read, readRecordsHandler(r.module, entity, schemaFields))
 	if fileIdx >= 0 && allow.Has(model.Read) && r.reg != nil {
 		rt := r.reg.Operation(router.Operation{Module: r.module, Entity: modelName + FileOperationSuffix, Action: model.Read}, downloadFileHandler(r.module, entity, files, schemaFields, meta))
@@ -307,7 +316,6 @@ func keyHasSeparator(rec model.Model, keyFields []int) bool {
 	}
 	return false
 }
-
 
 // mismatchedHookActions returns the actions whose declared rule and connected hook disagree: AddMyBusinessRule without its hook, or a hook for a
 // HaveNoBusinessRule action. Search is the Read hook.

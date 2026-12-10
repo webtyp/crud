@@ -642,6 +642,9 @@ func TestStoredEntity_ServerOnlyRejected(t *testing.T) {
 	if err == nil || err.Error() != "loopback: 400 "+string(crud.ErrServerOnlyField) {
 		t.Errorf("expected ErrServerOnlyField, got %v", err)
 	}
+	if got := model.FieldOf(err); got != "created_at" {
+		t.Errorf("the rejection names the field the caller wrote: got %q, want created_at", got)
+	}
 }
 
 // Reading one record by id follows the same Read rule as a list: a record the rule would never list is not found.

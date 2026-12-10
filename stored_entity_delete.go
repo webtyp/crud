@@ -4,9 +4,10 @@ import (
 	"webtyp.com/fmt"
 	"webtyp.com/model"
 	"webtyp.com/router"
+	"webtyp.com/time"
 )
 
-func deleteRecordsHandler(module string, entity StoredEntity, publisher eventPublisher, keyFields []int, files FileStore, fileIdx int) func(ctx router.Context) {
+func deleteRecordsHandler(module string, entity StoredEntity, publisher eventPublisher, keyFields []int, files FileStore, fileIdx int, hist *history) func(ctx router.Context) {
 	return func(ctx router.Context) {
 		var request DeleteArgs
 		if err := ctx.Decode(&request); err != nil {
@@ -39,7 +40,9 @@ func deleteRecordsHandler(module string, entity StoredEntity, publisher eventPub
 		var ruleAnswers []RuleAnswer
 		var allReplies []pendingReply
 
-		simple := len(request.IDs) == 1 && entity.Delete == nil
+		now := int64(time.NowNano())
+		w := writtenOf(ctx, now)
+		simple := len(request.IDs) == 1 && entity.Delete == nil && hist == nil
 		err := runWrite(entity.Store, simple, func(tx Tx) error {
 			deleted = deleted[:0]
 			ruleAnswers = ruleAnswers[:0]
@@ -67,6 +70,11 @@ func deleteRecordsHandler(module string, entity StoredEntity, publisher eventPub
 				allReplies = append(allReplies, replies...)
 				if err := tx.Delete(old, id); err != nil {
 					return err
+				}
+				if hist != nil {
+					if err := hist.record(tx, versionDelete, id, currentUser.UserID, w, nil, nil, old, now); err != nil {
+						return err
+					}
 				}
 				deleted = append(deleted, old)
 				ruleAnswers = append(ruleAnswers, answer)

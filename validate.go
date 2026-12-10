@@ -47,8 +47,8 @@ func validateReadArgs(a *ReadArgs) error {
 // is required (no key, no NotNull): only a field that carries a value is checked against its limits, and a server-only field must be empty.
 func validateFilter(f model.Model) error {
 	schema := f.Schema()
-	if writesServerOnlyField(schema, f) {
-		return ErrServerOnlyField
+	if err := serverOnlyFieldWritten(schema, f); err != nil {
+		return err
 	}
 	ptrs := f.Pointers()
 	for i, field := range schema {
@@ -69,15 +69,17 @@ func validateFilter(f model.Model) error {
 	return nil
 }
 
-func writesServerOnlyField(schema []model.Field, rec model.Fielder) bool {
-	return writesRestrictedField(schema, rec, func(f model.Field) bool { return f.ServerOnly })
+// serverOnlyFieldWritten answers ErrServerOnlyField on the first server-only field rec carries a value in, naming that field.
+func serverOnlyFieldWritten(schema []model.Field, rec model.Fielder) error {
+	return restrictedFieldWritten(schema, rec, func(f model.Field) bool { return f.ServerOnly }, ErrServerOnlyField)
 }
 
-func writesHiddenField(schema []model.Field, rec model.Fielder) bool {
-	return writesRestrictedField(schema, rec, func(f model.Field) bool { return f.HiddenFromRecordOwner })
+// hiddenFieldWritten answers ErrHiddenField on the first field hidden from the record owner that rec carries a value in, naming that field.
+func hiddenFieldWritten(schema []model.Field, rec model.Fielder) error {
+	return restrictedFieldWritten(schema, rec, func(f model.Field) bool { return f.HiddenFromRecordOwner }, ErrHiddenField)
 }
 
-func writesRestrictedField(schema []model.Field, rec model.Fielder, match func(model.Field) bool) bool {
+func restrictedFieldWritten(schema []model.Field, rec model.Fielder, match func(model.Field) bool, cause model.Invalid) error {
 	ptrs := rec.Pointers()
 	for i := range schema {
 		if !match(schema[i]) {
@@ -87,21 +89,21 @@ func writesRestrictedField(schema []model.Field, rec model.Fielder, match func(m
 		switch ft {
 		case model.FieldText, model.FieldRaw:
 			if v, _ := model.ReadStringPtr(ptrs[i]); v != "" {
-				return true
+				return &model.FieldError{Field: schema[i].Name, Err: cause}
 			}
 		default:
 			if !model.IsZeroPtr(ptrs[i], ft) {
-				return true
+				return &model.FieldError{Field: schema[i].Name, Err: cause}
 			}
 		}
 	}
-	return false
+	return nil
 }
 
 func validateHiddenCreateBatch(schema []model.Field, list model.ModelSlice) error {
 	for i := 0; i < list.Len(); i++ {
-		if writesHiddenField(schema, list.At(i)) {
-			return ErrHiddenField
+		if err := hiddenFieldWritten(schema, list.At(i)); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -111,7 +113,7 @@ func validateHiddenUpdateFields(schema []model.Field, fields []string) error {
 	for _, f := range fields {
 		for k := range schema {
 			if schema[k].Name == f && schema[k].HiddenFromRecordOwner {
-				return ErrHiddenField
+				return &model.FieldError{Field: f, Err: ErrHiddenField}
 			}
 		}
 	}
@@ -129,8 +131,8 @@ func validateCreateBatch(schema []model.Field, list model.ModelSlice, tooMany bo
 	}
 	for i := 0; i < list.Len(); i++ {
 		elem := list.At(i)
-		if writesServerOnlyField(schema, elem) {
-			return ErrServerOnlyField
+		if err := serverOnlyFieldWritten(schema, elem); err != nil {
+			return err
 		}
 		if err := model.ValidateInput(model.ActionCreate, elem); err != nil {
 			return err
@@ -171,7 +173,7 @@ func validateUpdateFields(schema []model.Field, fields []string, rec model.Model
 			return ErrInvalidField
 		}
 		if field.ServerOnly {
-			return ErrServerOnlyField
+			return &model.FieldError{Field: field.Name, Err: ErrServerOnlyField}
 		}
 		ft := field.Type.Storage()
 		switch ft {

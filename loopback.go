@@ -117,6 +117,11 @@ type loopbackCaller struct {
 }
 
 func (c *loopbackCaller) Call(op router.Operation, args model.Encodable, into model.Decodable, done func(err error)) {
+	c.CallWithKey(op, "", args, into, done)
+}
+
+// CallWithKey is Call under an Idempotency-Key (KeyedCaller).
+func (c *loopbackCaller) CallWithKey(op router.Operation, key string, args model.Encodable, into model.Decodable, done func(err error)) {
 	entry, ok := c.reg.find(op)
 	if !ok {
 		if done != nil {
@@ -135,9 +140,11 @@ func (c *loopbackCaller) Call(op router.Operation, args model.Encodable, into mo
 		return
 	}
 
-	ctx := &loopbackContext{body: buf, userID: c.userID, use: c.use, ownedIDs: c.ownedIDs}
+	ctx := &loopbackContext{body: buf, key: key, userID: c.userID, use: c.use, ownedIDs: c.ownedIDs}
 	c.serve(entry, ctx, into, done)
 }
+
+var _ KeyedCaller = (*loopbackCaller)(nil)
 
 // SendFile is the Create of an entity with a file field, in process: fields travel as the query and the file as the
 // body, exactly as rpc sends them over HTTP, so a screen uploads the same way in a demo and in the app.
@@ -221,6 +228,7 @@ type loopbackContext struct {
 	out         []byte
 	status      int
 	values      []fmt.KeyValue
+	key         string
 	userID      string
 	assurance   model.Assurance
 	use         model.ModuleUse
@@ -236,8 +244,13 @@ func (c *loopbackContext) Path() string   { return "" }
 // RawQuery is empty for Call (its arguments travel in the body) and holds the record's fields for SendFile.
 func (c *loopbackContext) RawQuery() string { return c.rawQuery }
 
-func (c *loopbackContext) Body() []byte              { return c.body }
-func (c *loopbackContext) GetHeader(_ string) string { return "" }
+func (c *loopbackContext) Body() []byte { return c.body }
+func (c *loopbackContext) GetHeader(k string) string {
+	if k == router.HeaderIdempotencyKey {
+		return c.key
+	}
+	return ""
+}
 func (c *loopbackContext) SetHeader(key, value string) {
 	if key == router.HeaderContentType {
 		c.contentType = value

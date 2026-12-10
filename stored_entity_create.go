@@ -18,6 +18,7 @@ type recordCreator struct {
 	updatedAtField int
 	revisionField  int
 	files          FileStore // nil unless the entity has a file field
+	hist           *history
 }
 
 // createdRecord is what createOne did with one record.
@@ -29,7 +30,7 @@ type createdRecord struct {
 
 // createOne stores rec inside tx. beforeInsert (nil for a plain record) runs after the rule accepted the record and
 // right before the insert: the file path writes its bytes there, so a refused record never writes a file.
-func (c *recordCreator) createOne(tx Tx, user CurrentUser, rec model.Model, now int64, beforeInsert func() error) (createdRecord, error) {
+func (c *recordCreator) createOne(tx Tx, user CurrentUser, rec model.Model, now int64, w written, beforeInsert func() error) (createdRecord, error) {
 	if keyHasSeparator(rec, c.keyFields) {
 		return createdRecord{}, ErrKeyHasSeparator
 	}
@@ -88,6 +89,11 @@ func (c *recordCreator) createOne(tx Tx, user CurrentUser, rec model.Model, now 
 		}
 		return createdRecord{}, err
 	}
+	if c.hist != nil {
+		if err := c.hist.record(tx, versionCreate, id, user.UserID, w, fieldNames(c.schemaFields), nil, rec, now); err != nil {
+			return createdRecord{}, err
+		}
+	}
 	return createdRecord{answer: answer, replies: replies}, nil
 }
 
@@ -97,6 +103,14 @@ func createRecordsHandler(module string, c *recordCreator) func(ctx router.Conte
 		if err := ctx.Decode(&request); err != nil {
 			router.WriteError(ctx, ErrCannotRead)
 			return
+		}
+		if !request.tooMany && len(c.keyFields) == 1 && !c.schemaFields[c.keyFields[0]].IsAutoInc() && c.schemaFields[c.keyFields[0]].Type.Storage() == model.FieldText {
+			for i := 0; i < request.list.Len(); i++ {
+				rec := request.list.At(i).(model.Model)
+				if keyValueOf(rec, c.keyFields) == "" {
+					setTextField(rec, c.keyFields[0], c.entity.Store.NewID())
+				}
+			}
 		}
 		if err := validateCreateBatch(c.schemaFields, request.list, request.tooMany); err != nil {
 			c.publisher.rejected(ctx, err)
@@ -120,12 +134,13 @@ func createRecordsHandler(module string, c *recordCreator) func(ctx router.Conte
 		results := make([]createdRecord, request.list.Len())
 		var allReplies []pendingReply
 		now := int64(time.NowNano())
+		w := writtenOf(ctx, now)
 
-		simple := request.list.Len() == 1 && c.entity.Create == nil
+		simple := request.list.Len() == 1 && c.entity.Create == nil && c.hist == nil
 		err := runWrite(c.entity.Store, simple, func(tx Tx) error {
 			allReplies = allReplies[:0]
 			for i := 0; i < request.list.Len(); i++ {
-				res, err := c.createOne(tx, currentUser, request.list.At(i).(model.Model), now, nil)
+				res, err := c.createOne(tx, currentUser, request.list.At(i).(model.Model), now, w, nil)
 				if err != nil {
 					return err
 				}

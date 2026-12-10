@@ -109,6 +109,10 @@ func SubscribePatients(sub events.Subscriber) {
 }
 ```
 
+### 3. Versions
+
+Declare `KeepVersions: model.Years(15)` on a `model.Definition` to keep immutable rows in `record_version` (`crud.VersionModel`). Every accepted change adds a version (coalesced within 10 minutes for the same author and device); the later-written change wins per field and nothing is refused for a clash. `crud.PurgeVersions(tx, table, keepFrom)` deletes expired versions; `crud.KeyedCaller` (`CallWithKey`) runs operations with an `Idempotency-Key`.
+
 ## Documentation Map
 
 | Document | Purpose |
@@ -131,3 +135,5 @@ func SubscribePatients(sub events.Subscriber) {
 | [`docs/diagrams/FILE_UPLOAD.md`](docs/diagrams/FILE_UPLOAD.md) | Upload, download and delete of an entity's file |
 | [`docs/diagrams/PLACEMENT.md`](docs/diagrams/PLACEMENT.md) | Framework placement diagram |
 | [`docs/TESTS.md`](docs/TESTS.md) | Domain test matrix |
+
+`crud/migrate` creates `record_version`; `appkitc` runs it in every app.

@@ -31,14 +31,16 @@ func createFileHandler(module string, c *recordCreator, meta fileMetaFields) fun
 
 		rec := c.entity.NewList().Append().(model.Model)
 		rec.(model.Decodable).DecodeFields(router.QueryReader(ctx.RawQuery()))
-		if writesServerOnlyField(c.schemaFields, rec) { // before the server fills <field>_type and <field>_size
-			c.publisher.rejected(ctx, ErrServerOnlyField)
+		if err := serverOnlyFieldWritten(c.schemaFields, rec); err != nil { // before the server fills <field>_type and <field>_size
+			c.publisher.rejected(ctx, err)
 			return
 		}
 		currentUser := currentUserOf(ctx, module)
-		if currentUser.Use == model.SeesOwnRecords && writesHiddenField(c.schemaFields, rec) {
-			c.publisher.rejected(ctx, ErrHiddenField)
-			return
+		if currentUser.Use == model.SeesOwnRecords {
+			if err := hiddenFieldWritten(c.schemaFields, rec); err != nil {
+				c.publisher.rejected(ctx, err)
+				return
+			}
 		}
 		if len(c.keyFields) == 1 && keyValueOf(rec, c.keyFields) == "" { // each dropped file is a new row: the browser has no id to give it
 			setTextField(rec, c.keyFields[0], c.entity.Store.NewID())
@@ -59,9 +61,11 @@ func createFileHandler(module string, c *recordCreator, meta fileMetaFields) fun
 			written = true
 			return nil
 		}
-		err = runWrite(c.entity.Store, c.entity.Create == nil, func(tx Tx) error {
+		now := int64(time.NowNano())
+		w := writtenOf(ctx, now)
+		err = runWrite(c.entity.Store, c.entity.Create == nil && c.hist == nil, func(tx Tx) error {
 			var err error
-			res, err = c.createOne(tx, currentUser, rec, int64(time.NowNano()), writeFile)
+			res, err = c.createOne(tx, currentUser, rec, now, w, writeFile)
 			return err
 		})
 		if err != nil {

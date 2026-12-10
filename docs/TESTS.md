@@ -33,7 +33,7 @@
 | [TestStoredEntity_KeyWithSeparatorRejected](../tests/stored_entity_test.go) | key with separator is rejected |
 | [TestStoredEntity_CompositeKeyWithInt](../tests/stored_entity_test.go) | composite key with integer value |
 | [TestStoredEntity_PublicCreateWithoutSession](../tests/stored_entity_test.go) | mount operation handles public creation |
-| [TestStoredEntity_ServerOnlyRejected](../tests/stored_entity_test.go) | server only fields are rejected |
+| [TestStoredEntity_ServerOnlyRejected](../tests/stored_entity_test.go) | a server-only field sent by the caller is rejected, naming that field |
 | [TestMemStore](../tests/conformance_test.go) | in-memory store conforms to crud.Store and crud.Transactional contracts |
 | [TestMount_DomainWithoutHookIsOutOfDate](../tests/mount_check_test.go) | AddMyBusinessRule without hook declared returns out of date error |
 | [TestMount_HookWithoutDomainIsOutOfDate](../tests/mount_check_test.go) | HaveNoBusinessRule with hook declared returns out of date error |
@@ -114,3 +114,11 @@
 | [TestFile_DeleteRemovesBytes](../tests/file_upload_test.go) | deleting the record removes its file after the commit |
 | [TestMount_FileEntityNeedsStore](../tests/file_upload_test.go) | an entity with a file field and no `Files` fails to mount with `ErrNoFileStore` |
 | [TestMount_TwoFileFieldsRefused](../tests/file_upload_test.go) | a second file field fails to mount with `ErrTwoFileFields` |
+| [TestVersionsKeepEveryChange](../tests/versions_test.go) | consecutive unkeyed updates fold into one version (D18) |
+| [TestLaterWrittenWinsPerField](../tests/versions_test.go) | later written wins per field; older edit is kept in history as late (D23) |
+| [TestDifferentFieldsBothApply](../tests/versions_test.go) | concurrent updates to different fields both apply regardless of arrival order (D23) |
+| [TestFutureKeyIsAdjusted](../tests/versions_test.go) | future Idempotency-Key is clamped to received_at with adjusted=true (D25) |
+| [TestVersionsRefuseRevision](../tests/versions_test.go) | versioned table with a revision field is refused at mount (D23) |
+| [TestVersionsNeedKeep](../tests/versions_test.go) | versioned table with KeepVersions <= 0 is refused at mount (D24) |
+| [TestPurgeKeepsTheRow](../tests/versions_test.go) | PurgeVersions deletes expired versions and keeps the current row (D24) |
+| [TestMigrate_CreatesRecordVersion](../tests/migrate_test.go) | Migrate creates record_version |

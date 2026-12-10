@@ -17,6 +17,8 @@ type memStore struct {
 	nextID int
 }
 
+func memKey(table, id string) string { return table + "\x00" + id }
+
 func newMemStore() *memStore {
 	return &memStore{rows: make(map[string]map[string]any)}
 }
@@ -31,7 +33,7 @@ func (s *memStore) NewID() string {
 func (s *memStore) ReadOne(rec model.Model, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	row, ok := s.rows[id]
+	row, ok := s.rows[memKey(rec.ModelName(), id)]
 	if !ok {
 		return model.NotFound("not found")
 	}
@@ -80,20 +82,25 @@ func (s *memStore) Create(rec model.Model) error {
 	}
 	keepTextSearch(row, schema)
 	id := model.JoinKey(parts...)
-	if _, exists := s.rows[id]; exists {
+	k := memKey(rec.ModelName(), id)
+	if _, exists := s.rows[k]; exists {
 		return storage.Duplicate(fmt.Err("memstore: duplicate key", id))
 	}
 	for _, f := range schema {
 		if !f.IsUnique() {
 			continue
 		}
-		for _, other := range s.rows {
+		prefix := rec.ModelName() + "\x00"
+		for okKey, other := range s.rows {
+			if !strings.HasPrefix(okKey, prefix) {
+				continue
+			}
 			if value, present := other[f.Name]; present && value == row[f.Name] && row[f.Name] != "" {
 				return storage.Duplicate(fmt.Err("memstore: duplicate value in", f.Name))
 			}
 		}
 	}
-	s.rows[id] = row
+	s.rows[k] = row
 	return nil
 }
 
@@ -101,7 +108,7 @@ func (s *memStore) UpdateFields(rec model.Model, id string, fields []string) err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	row, ok := s.rows[id]
+	row, ok := s.rows[memKey(rec.ModelName(), id)]
 	if !ok {
 		return model.NotFound("not found")
 	}
@@ -129,7 +136,7 @@ func (s *memStore) UpdateFieldsIf(rec model.Model, id string, fields []string, f
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	row, ok := s.rows[id]
+	row, ok := s.rows[memKey(rec.ModelName(), id)]
 	if !ok {
 		return 0, model.NotFound("not found")
 	}
@@ -160,7 +167,7 @@ func (s *memStore) UpdateFieldsIf(rec model.Model, id string, fields []string, f
 func (s *memStore) Delete(rec model.Model, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.rows, id)
+	delete(s.rows, memKey(rec.ModelName(), id))
 	return nil
 }
 
@@ -177,11 +184,27 @@ func (s *memStore) ReadAll(newRow func() model.Model, q crud.Query, onRow func(m
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	table := newRow().ModelName()
+	prefix := table + "\x00"
 	var ids []string
-	for id := range s.rows {
-		ids = append(ids, id)
+	for k := range s.rows {
+		if strings.HasPrefix(k, prefix) {
+			ids = append(ids, strings.TrimPrefix(k, prefix))
+		}
 	}
 	sort.Strings(ids)
+	if len(q.Order) > 0 {
+		ord := q.Order[0]
+		sort.SliceStable(ids, func(i, j int) bool {
+			a := s.rows[memKey(table, ids[i])][ord.Column()]
+			b := s.rows[memKey(table, ids[j])][ord.Column()]
+			less := memLess(a, b)
+			if ord.Dir() == "DESC" {
+				return memLess(b, a)
+			}
+			return less
+		})
+	}
 
 	count := int64(0)
 	for _, id := range ids {
@@ -192,24 +215,13 @@ func (s *memStore) ReadAll(newRow func() model.Model, q crud.Query, onRow func(m
 			break
 		}
 
+		row := s.rows[memKey(table, id)]
 		rowMatch := true
 		for _, c := range q.Conditions {
-			v, ok := s.rows[id][c.Field()]
-			if !ok {
+			v, ok := row[c.Field()]
+			if !ok || !memMatchCond(v, c) {
 				rowMatch = false
 				break
-			}
-
-			val := c.Value()
-			if valStr, isStr := val.(string); isStr && strings.Contains(valStr, "%") {
-				pat := strings.ToLower(strings.Trim(valStr, "%"))
-				if !strings.Contains(strings.ToLower(v.(string)), pat) {
-					rowMatch = false
-				}
-			} else {
-				if v != val {
-					rowMatch = false
-				}
 			}
 		}
 		if !rowMatch {
@@ -220,7 +232,7 @@ func (s *memStore) ReadAll(newRow func() model.Model, q crud.Query, onRow func(m
 		schema := rec.Schema()
 		ptrs := rec.Pointers()
 		for i, f := range schema {
-			if v, ok := s.rows[id][f.Name]; ok {
+			if v, ok := row[f.Name]; ok {
 				switch p := ptrs[i].(type) {
 				case *string:
 					*p = v.(string)
@@ -278,4 +290,47 @@ func keepTextSearch(row map[string]any, schema []model.Field) {
 		ptrs[i] = &v
 	}
 	row[model.FieldTextSearch] = model.TextSearchOf(schema, ptrs)
+}
+
+func memLess(a, b any) bool {
+	switch av := a.(type) {
+	case int64:
+		bv, _ := b.(int64)
+		return av < bv
+	case string:
+		bv, _ := b.(string)
+		return av < bv
+	default:
+		return false
+	}
+}
+
+func memMatchCond(v any, c storage.Condition) bool {
+	val := c.Value()
+	switch c.Operator() {
+	case ">":
+		return memLess(val, v)
+	case ">=":
+		return v == val || memLess(val, v)
+	case "<":
+		return memLess(v, val)
+	case "<=":
+		return v == val || memLess(v, val)
+	case "!=", "<>":
+		return v != val
+	case "LIKE", "ILIKE":
+		if valStr, isStr := val.(string); isStr {
+			pat := strings.ToLower(strings.Trim(valStr, "%"))
+			vs, _ := v.(string)
+			return strings.Contains(strings.ToLower(vs), pat)
+		}
+		return false
+	default:
+		if valStr, isStr := val.(string); isStr && strings.Contains(valStr, "%") {
+			pat := strings.ToLower(strings.Trim(valStr, "%"))
+			vs, _ := v.(string)
+			return strings.Contains(strings.ToLower(vs), pat)
+		}
+		return v == val
+	}
 }

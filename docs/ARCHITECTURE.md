@@ -44,6 +44,8 @@ For details on write operation progression, see [`docs/diagrams/WRITE_FLOW.md`](
 
 ## 4. Cross-Cutting Concerns
 
+- **Record Versions (D23, D24, D25):** Models with `KeepVersions` record immutable `record_version` entries on every accepted write, resolving concurrent field edits by write timestamp from `Idempotency-Key` (`Revision` and `KeepVersions` exclude each other at mount).
+
 - **Startup Consistency Verification:** `crud.Mount` compares the module's declared `Definition()` against what was mounted in `MountOperations()`. If an entity is missing, unexpected, or declared rules mismatch attached hooks, `Mount` refuses to serve (`ErrGeneratedOutOfDate`).
 - **Standardized Operation Identity:** Operations are addressed strictly by `router.Operation{Module, Entity, Action}`, eliminating string manipulation.
 - **The entity is its own filter (D52):** the `Search` rule of a table runs on every read and receives a record of the entity carrying only the fields the caller sent (`filter` on the wire) plus the free text; a read-only model receives the same record as its receiver. There is no separate filter type.

@@ -106,9 +106,28 @@ func readRecordsHandler(module string, entity StoredEntity, schemaFields []model
 }
 
 func copyRecord(src, dst model.Model) {
+	n := len(src.Pointers())
+	for i := 0; i < n; i++ {
+		copyField(src, dst, i)
+	}
+}
+
+// copyNamed copies the fields named in names from src to dst (same model).
+func copyNamed(src, dst model.Model, names []string) {
+	for i, f := range src.Schema() {
+		if contains(names, f.Name) {
+			copyField(src, dst, i)
+		}
+	}
+}
+
+func copyField(src, dst model.Model, i int) {
 	srcPtrs := src.Pointers()
 	dstPtrs := dst.Pointers()
-	for i := range srcPtrs {
+	if i >= len(srcPtrs) || i >= len(dstPtrs) {
+		return
+	}
+	if true {
 		switch s := srcPtrs[i].(type) {
 		case *string:
 			*dstPtrs[i].(*string) = *s
