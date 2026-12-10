@@ -121,8 +121,9 @@ func validateHiddenUpdateFields(schema []model.Field, fields []string) error {
 }
 
 // validateCreateBatch checks batch size limits and executes declarative schema validation
-// on every record in the batch prior to database persistence.
-func validateCreateBatch(schema []model.Field, list model.ModelSlice, tooMany bool) error {
+// on every record in the batch prior to database persistence. fillKey runs after ServerOnly
+// is checked so server-minted single keys do not trip ServerOnly or fail ValidateInput.
+func validateCreateBatch(schema []model.Field, list model.ModelSlice, tooMany bool, fillKey func(model.Model)) error {
 	if tooMany || list.Len() > MaxPage {
 		return ErrBatchTooLarge
 	}
@@ -133,6 +134,9 @@ func validateCreateBatch(schema []model.Field, list model.ModelSlice, tooMany bo
 		elem := list.At(i)
 		if err := serverOnlyFieldWritten(schema, elem); err != nil {
 			return err
+		}
+		if fillKey != nil {
+			fillKey(elem.(model.Model))
 		}
 		if err := model.ValidateInput(model.ActionCreate, elem); err != nil {
 			return err

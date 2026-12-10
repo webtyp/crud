@@ -104,15 +104,11 @@ func createRecordsHandler(module string, c *recordCreator) func(ctx router.Conte
 			router.WriteError(ctx, ErrCannotRead)
 			return
 		}
-		if !request.tooMany && len(c.keyFields) == 1 && !c.schemaFields[c.keyFields[0]].IsAutoInc() && c.schemaFields[c.keyFields[0]].Type.Storage() == model.FieldText {
-			for i := 0; i < request.list.Len(); i++ {
-				rec := request.list.At(i).(model.Model)
-				if keyValueOf(rec, c.keyFields) == "" {
-					setTextField(rec, c.keyFields[0], c.entity.Store.NewID())
-				}
+		if err := validateCreateBatch(c.schemaFields, request.list, request.tooMany, func(rec model.Model) {
+			if len(c.keyFields) == 1 && !c.schemaFields[c.keyFields[0]].IsAutoInc() && c.schemaFields[c.keyFields[0]].Type.Storage() == model.FieldText && keyValueOf(rec, c.keyFields) == "" {
+				setTextField(rec, c.keyFields[0], c.entity.Store.NewID())
 			}
-		}
-		if err := validateCreateBatch(c.schemaFields, request.list, request.tooMany); err != nil {
+		}); err != nil {
 			c.publisher.rejected(ctx, err)
 			return
 		}
