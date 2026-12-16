@@ -5,15 +5,15 @@ go 1.26.8
 require (
 	webtyp.com/ddl v0.0.64
 	webtyp.com/definitioncheck v0.0.16
-	webtyp.com/events v0.1.17
+	webtyp.com/events v0.1.22
 	webtyp.com/files v0.0.4
 	webtyp.com/filetype v0.1.5
 	webtyp.com/fmt v1.0.4
-	webtyp.com/input v0.2.16
+	webtyp.com/input v0.2.18
 	webtyp.com/json v0.5.40
-	webtyp.com/model v0.2.34
-	webtyp.com/router v0.5.23
-	webtyp.com/securityevent v0.0.2
+	webtyp.com/model v0.2.35
+	webtyp.com/router v0.5.25
+	webtyp.com/securityevent v0.0.10
 	webtyp.com/storage v0.2.9
 	webtyp.com/time v0.6.8
 	webtyp.com/unixid v0.3.6
