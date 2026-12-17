@@ -3,18 +3,18 @@ module webtyp.com/crud
 go 1.26.8
 
 require (
-	webtyp.com/ddl v0.0.66
-	webtyp.com/definitioncheck v0.0.17
-	webtyp.com/events v0.1.22
+	webtyp.com/ddl v0.0.67
+	webtyp.com/definitioncheck v0.0.18
+	webtyp.com/events v0.1.23
 	webtyp.com/files v0.0.4
 	webtyp.com/filetype v0.1.5
 	webtyp.com/fmt v1.0.4
-	webtyp.com/input v0.2.19
+	webtyp.com/input v0.2.20
 	webtyp.com/json v0.5.40
-	webtyp.com/model v0.2.35
-	webtyp.com/router v0.5.27
-	webtyp.com/securityevent v0.0.11
-	webtyp.com/storage v0.2.14
+	webtyp.com/model v0.2.36
+	webtyp.com/router v0.5.28
+	webtyp.com/securityevent v0.0.12
+	webtyp.com/storage v0.2.15
 	webtyp.com/time v0.6.8
 	webtyp.com/unixid v0.3.7
 )
