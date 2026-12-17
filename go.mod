@@ -12,7 +12,7 @@ require (
 	webtyp.com/input v0.2.18
 	webtyp.com/json v0.5.40
 	webtyp.com/model v0.2.35
-	webtyp.com/router v0.5.25
+	webtyp.com/router v0.5.26
 	webtyp.com/securityevent v0.0.10
 	webtyp.com/storage v0.2.14
 	webtyp.com/time v0.6.8
