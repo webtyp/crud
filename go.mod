@@ -4,7 +4,7 @@ go 1.26.8
 
 require (
 	webtyp.com/ddl v0.0.68
-	webtyp.com/definitioncheck v0.0.18
+	webtyp.com/definitioncheck v0.0.19
 	webtyp.com/events v0.1.23
 	webtyp.com/files v0.0.4
 	webtyp.com/filetype v0.1.5
