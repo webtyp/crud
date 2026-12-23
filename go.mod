@@ -12,19 +12,19 @@ require (
 	webtyp.com/input v0.2.20
 	webtyp.com/json v0.5.40
 	webtyp.com/model v0.2.38
-	webtyp.com/router v0.5.30
-	webtyp.com/securityevent v0.0.14
+	webtyp.com/router v0.5.31
+	webtyp.com/securityevent v0.0.15
 	webtyp.com/storage v0.2.17
-	webtyp.com/time v0.6.9
-	webtyp.com/unixid v0.3.8
+	webtyp.com/time v0.6.10
+	webtyp.com/unixid v0.3.9
 )
 
 require (
 	webtyp.com/calendar v0.1.1 // indirect
 	webtyp.com/context v0.0.23 // indirect
-	webtyp.com/country v0.0.6 // indirect
+	webtyp.com/country v0.0.7 // indirect
 	webtyp.com/escape v0.1.0 // indirect
-	webtyp.com/js v0.1.14 // indirect
-	webtyp.com/lang v0.1.25 // indirect
+	webtyp.com/js v0.1.15 // indirect
+	webtyp.com/lang v0.1.27 // indirect
 	webtyp.com/msgtype v0.1.2 // indirect
 )
