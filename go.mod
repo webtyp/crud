@@ -8,8 +8,8 @@ require (
 	webtyp.com/events v0.1.24
 	webtyp.com/files v0.0.4
 	webtyp.com/filetype v0.1.5
-	webtyp.com/fmt v1.0.4
-	webtyp.com/input v0.2.20
+	webtyp.com/fmt v1.0.6
+	webtyp.com/input v0.2.23
 	webtyp.com/json v0.5.40
 	webtyp.com/model v0.2.38
 	webtyp.com/router v0.5.31
