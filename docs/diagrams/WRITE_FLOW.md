@@ -22,6 +22,9 @@ flowchart TD
     F -->|"ApplyWithoutPublishing"| H["stored, nothing published"]
     E --> EC{"orchestrate external calls"}
     EC -->|"WaitForReply"| EX["run inline within MaxWaitSeconds"]
+    EX -->|"answered, nil error"| EXOK["save the fields it returned; answer the write"]
+    EX -->|"error"| EXERR["call marked failed; the write stays saved; the caller gets the error (its kind, or 500)"]
+    EX -->|"no answer in time"| EXTO["call marked failed; the write stays saved; the caller gets ErrCallTimedOut (503)"]
     EC -->|"RetryInBackground"| BG["queued for background runner"]
     EC -->|"WaitForConfirmation"| CF["queued until ConfirmCall"]
 ```
@@ -37,3 +40,4 @@ flowchart TD
 7. **7. Announce or silent:** If the action was `HaveNoBusinessRule` or the rule answered `ApplyAndPublish`, an event is queued for delivery. If the rule answered `ApplyWithoutPublishing`, data is stored silently.
 8. **8. Publish Topic with *Change:** Only after successful write or commit, `crud` publishes an `events.Event` to `Topic(module, entity, action)` with payload `*crud.Change{Record: ..., Fields: ...}`.
 9. **9. Conditional Updates & Revision (D48):** When an entity declares a `Revision` field, `create` initializes it to 1. On `update`, the client cannot write the revision directly in `fields` (`ErrInvalidField`) and must provide the revision read in `Record` (`expected > 0`, or `ErrRevisionRequired`). `crud` increments the revision (`expected + 1`), appends it to fields, and calls `ConditionalUpdater.UpdateFieldsIf`. If 0 rows were updated (stale write), the update fails with `ErrConflict` (409). Any unique constraint violation is reported as `ErrAlreadyExists` (409).
+10. **10. WaitForReply answers the caller:** after the commit and the publish, crud runs each `WaitForReply` call inline. Every queued call runs; the first failure is the answer of the write. A classified error (`model.Kinded`) reaches the caller with its status and text; an unclassified one becomes `500` «internal error» with the detail in the log; no answer within `MaxWaitSeconds` is `ErrCallTimedOut` (`503`). The record stays saved in every case.

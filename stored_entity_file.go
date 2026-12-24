@@ -79,7 +79,10 @@ func createFileHandler(module string, c *recordCreator, meta fileMetaFields) fun
 		if !res.alreadyStored && res.answer.publish {
 			c.publisher.publish(model.Create, &Change{Record: rec})
 		}
-		executeReplies(c.entity, currentUser, res.replies)
+		if err := executeReplies(c.entity, currentUser, res.replies); err != nil {
+			router.WriteError(ctx, err)
+			return
+		}
 
 		if err := ctx.Encode(rec.(model.Encodable)); err != nil {
 			router.WriteError(ctx, err)

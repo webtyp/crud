@@ -53,6 +53,11 @@ func (c *recordCreator) createOne(tx Tx, user CurrentUser, rec model.Model, now 
 		}
 	}
 
+	if model.HasOneRecordPerTenant(c.entity.Model) {
+		if err := c.refuseASecondRecord(tx); err != nil {
+			return createdRecord{}, err
+		}
+	}
 	if c.revisionField >= 0 {
 		setIntField(rec, c.revisionField, 1)
 	}
@@ -95,6 +100,20 @@ func (c *recordCreator) createOne(tx Tx, user CurrentUser, rec model.Model, now 
 		}
 	}
 	return createdRecord{answer: answer, replies: replies}, nil
+}
+
+// refuseASecondRecord answers ErrOneRecordOnly when the tenant already has the one record of a table declared
+// OneRecordPerTenant (tx is scoped to the tenant).
+func (c *recordCreator) refuseASecondRecord(tx Tx) error {
+	exists := false
+	newRow := func() model.Model { return c.entity.NewList().Append().(model.Model) }
+	if err := tx.ReadAll(newRow, Query{Limit: 1}, func(model.Model) { exists = true }); err != nil {
+		return err
+	}
+	if exists {
+		return ErrOneRecordOnly
+	}
+	return nil
 }
 
 func createRecordsHandler(module string, c *recordCreator) func(ctx router.Context) {
@@ -156,7 +175,10 @@ func createRecordsHandler(module string, c *recordCreator) func(ctx router.Conte
 				c.publisher.publish(model.Create, &Change{Record: request.list.At(i).(model.Model)})
 			}
 		}
-		executeReplies(c.entity, currentUser, allReplies)
+		if err := executeReplies(c.entity, currentUser, allReplies); err != nil {
+			router.WriteError(ctx, err)
+			return
+		}
 
 		last := request.list.At(request.list.Len() - 1).(model.Encodable)
 		if err := ctx.Encode(last); err != nil {

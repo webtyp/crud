@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"strings"
 	"testing"
 
 	"webtyp.com/crud"
@@ -30,8 +31,12 @@ func (f *fakeCallRow) Pointers() []any {
 	return []any{&f.ID, &f.Call}
 }
 func (f *fakeCallRow) DecodeFields(r model.FieldReader) {
-	if v, ok := r.String("id"); ok { f.ID = v }
-	if v, ok := r.String("call"); ok { f.Call = v }
+	if v, ok := r.String("id"); ok {
+		f.ID = v
+	}
+	if v, ok := r.String("call"); ok {
+		f.Call = v
+	}
 }
 func (f *fakeCallRow) EncodeFields(w model.FieldWriter) {
 	w.String("id", f.ID)
@@ -48,10 +53,10 @@ type fakeQueueState struct {
 }
 
 type fakeQueue struct {
-	store     *memStore
-	calls     map[string]*fakeQueueState
-	seq       int
-	keysSeen  []crud.IdempotencyKey
+	store    *memStore
+	calls    map[string]*fakeQueueState
+	seq      int
+	keysSeen []crud.IdempotencyKey
 }
 
 func newFakeQueue(s *memStore) *fakeQueue {
@@ -258,7 +263,9 @@ func TestExternalCalls_WaitForReply(t *testing.T) {
 						rec.(*tRec).Note = "charged"
 						return crud.Fields("note"), nil
 					case "fail":
-						return nil, fmt.Err("card declined")
+						return nil, model.Invalid("card declined")
+					case "unclassified":
+						return nil, fmt.Err("driver broke")
 					case "timeout":
 						// Block longer than MaxWaitSeconds
 						ch := make(chan struct{})
@@ -292,27 +299,77 @@ func TestExternalCalls_WaitForReply(t *testing.T) {
 		t.Fatalf("expected note updated to 'charged', got %q", r.Note)
 	}
 
-	// 2. Failure: provider returned error -> fails immediately without retry (D60).
+	// 2. Failure: the provider refused -> the call fails without retry and the caller gets its text.
 	callBehavior = "fail"
+	err = nil
 	caller.Call(operationOf(model.Create), &crud.CreateArgs{Records: []model.Model{&tRec{ID: "r-fail", Name: "item"}}}, nil, func(e error) { err = e })
-	if err != nil {
-		t.Fatalf("create itself succeeded, call failed in background: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "card declined") {
+		t.Fatalf("expected the caller to get 'card declined', got %v", err)
 	}
-	if queue.calls["call-2"].state != "failed" {
-		t.Fatalf("expected call-2 marked failed without retry, got %s", queue.calls["call-2"].state)
+	if queue.calls["call-2"].state != "failed" || queue.calls["call-2"].lastError != "card declined" {
+		t.Fatalf("expected call-2 failed with 'card declined', got %s %q", queue.calls["call-2"].state, queue.calls["call-2"].lastError)
 	}
-	if queue.calls["call-2"].lastError != "card declined" {
-		t.Fatalf("expected error 'card declined', got %q", queue.calls["call-2"].lastError)
+	var saved tRec
+	if e := store.ReadOne(&saved, "r-fail"); e != nil {
+		t.Fatalf("the write must stay saved when its call fails: %v", e)
 	}
 
-	// 3. Timeout: call takes longer than MaxWaitSeconds -> times out -> marked failed without retry.
-	callBehavior = "timeout"
-	caller.Call(operationOf(model.Create), &crud.CreateArgs{Records: []model.Model{&tRec{ID: "r-timeout", Name: "item"}}}, nil, func(e error) { err = e })
-	if queue.calls["call-3"].state != "failed" {
-		t.Fatalf("expected call-3 marked failed on timeout, got %s", queue.calls["call-3"].state)
+	// 3. Unclassified error -> the caller gets the generic internal error, never the detail.
+	callBehavior = "unclassified"
+	err = nil
+	caller.Call(operationOf(model.Create), &crud.CreateArgs{Records: []model.Model{&tRec{ID: "r-raw", Name: "item"}}}, nil, func(e error) { err = e })
+	if err == nil || strings.Contains(err.Error(), "driver broke") {
+		t.Fatalf("expected a generic error without the detail, got %v", err)
 	}
-	if queue.calls["call-3"].lastError != "timeout" {
-		t.Fatalf("expected lastError 'timeout', got %q", queue.calls["call-3"].lastError)
+
+	// 4. Timeout (last: its call never returns): no answer within MaxWaitSeconds -> marked failed, the caller gets ErrCallTimedOut.
+	callBehavior = "timeout"
+	err = nil
+	caller.Call(operationOf(model.Create), &crud.CreateArgs{Records: []model.Model{&tRec{ID: "r-timeout", Name: "item"}}}, nil, func(e error) { err = e })
+	if err == nil || !strings.Contains(err.Error(), string(crud.ErrCallTimedOut)) {
+		t.Fatalf("expected ErrCallTimedOut, got %v", err)
+	}
+	if queue.calls["call-4"].state != "failed" || queue.calls["call-4"].lastError != "timeout" {
+		t.Fatalf("expected call-4 failed with 'timeout', got %s %q", queue.calls["call-4"].state, queue.calls["call-4"].lastError)
+	}
+}
+
+// TestExternalCalls_WaitForReplyErrorReachesTheUpdateCaller: an update whose WaitForReply call fails answers the error, not 204.
+func TestExternalCalls_WaitForReplyErrorReachesTheUpdateCaller(t *testing.T) {
+	store := newMemStore()
+	queue := newFakeQueue(store)
+	callDef := model.ExternalCallDefinition{Name: "publish", Mode: model.WaitForReply, MaxWaitSeconds: 1}
+	mod := &testModule{
+		table: crud.StoredEntity{
+			Model:         &tRec{},
+			NewList:       func() model.ModelSlice { return &tRecList{} },
+			Store:         store,
+			Rules:         declareRules(model.AllActions, model.Update),
+			ExternalCalls: []model.ExternalCallDefinition{callDef},
+			Calls: map[string]crud.ExternalCallFunc{
+				"publish": func(a crud.CurrentUser, rec model.Model, key crud.IdempotencyKey) (crud.FieldsToSave, error) {
+					return nil, model.Conflict("site not published: turn it on first")
+				},
+			},
+			Update: func(a crud.CurrentUser, tx crud.Tx, old, next model.Model, fields []string) (crud.RuleAnswer, error) {
+				return crud.ApplyWithoutPublishing(fakeCall{name: "publish"}), nil
+			},
+		},
+	}
+	caller := crud.LoopbackActingAsWithQueue(&eventRecorder{}, "u1", queue, mod)
+	var err error
+	caller.Call(operationOf(model.Create), &crud.CreateArgs{Records: []model.Model{&tRec{ID: "s1", Name: "site"}}}, nil, func(e error) { err = e })
+	if err != nil {
+		t.Fatalf("setup create: %v", err)
+	}
+	caller.Call(operationOf(model.Update), &crud.UpdateArgs{IDs: []string{"s1"}, Fields: []string{"name"}, Record: &tRec{Name: "site 2"}}, nil, func(e error) { err = e })
+	if err == nil || !strings.Contains(err.Error(), "turn it on first") {
+		t.Fatalf("expected the update caller to get the call's error, got %v", err)
+	}
+	var saved tRec
+	_ = store.ReadOne(&saved, "s1")
+	if saved.Name != "site 2" {
+		t.Fatalf("the update must stay saved when its call fails, got name %q", saved.Name)
 	}
 }
 

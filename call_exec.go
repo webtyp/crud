@@ -51,17 +51,23 @@ func enqueueCalls(entity StoredEntity, tx Tx, publisher eventPublisher, rec mode
 	return replies, nil
 }
 
-func executeReplies(entity StoredEntity, user CurrentUser, replies []pendingReply) {
+// executeReplies runs every WaitForReply call of a committed write and answers the first failure, nil when all answered.
+func executeReplies(entity StoredEntity, user CurrentUser, replies []pendingReply) error {
+	var first error
 	for _, pr := range replies {
-		executeWaitForReply(entity, user, pr.rec, pr.id, pr.callID, pr.def)
+		if err := executeWaitForReply(entity, user, pr.rec, pr.id, pr.callID, pr.def); err != nil && first == nil {
+			first = err
+		}
 	}
+	return first
 }
 
-func executeWaitForReply(entity StoredEntity, user CurrentUser, rec model.Model, recordID, callID string, def model.ExternalCallDefinition) {
+// executeWaitForReply runs one call inline, settles it in the queue and answers why it failed, nil when it answered.
+func executeWaitForReply(entity StoredEntity, user CurrentUser, rec model.Model, recordID, callID string, def model.ExternalCallDefinition) error {
 	fn := entity.Calls[def.Name]
 	if fn == nil {
-		_ = entity.Queue.MarkFailedAttempt(callID, def, "no handler registered for call "+def.Name)
-		return
+		_ = entity.Queue.MarkFailedAttempt(callID, def, ErrNoCallHandler.Error()+": "+def.Name)
+		return ErrNoCallHandler
 	}
 	waitMs := int(def.MaxWaitSeconds * 1000)
 	if waitMs <= 0 {
@@ -88,17 +94,19 @@ func executeWaitForReply(entity StoredEntity, user CurrentUser, rec model.Model,
 	case res := <-done:
 		if res.err != nil {
 			_ = entity.Queue.MarkFailedAttempt(callID, def, res.err.Error())
-			return
+			return res.err
 		}
 		if len(res.fields) > 0 {
 			if err := entity.Store.UpdateFields(rec, recordID, res.fields); err != nil {
 				_ = entity.Queue.MarkFailedAttempt(callID, def, err.Error())
-				return
+				return err
 			}
 		}
 		_ = entity.Queue.MarkDone(callID)
+		return nil
 	case <-timedOut:
 		_ = entity.Queue.MarkFailedAttempt(callID, def, "timeout")
+		return ErrCallTimedOut
 	}
 }
 

@@ -1,5 +1,5 @@
 ---
-PLAN: "feat: crud stores an uploaded file: Create with raw bytes, download route, no orphans"
+PLAN: "fix: crud answers the caller the error of a WaitForReply external call"
 EXECUTOR: jules
 REVIEWER: none
 ---
@@ -10,144 +10,358 @@ REVIEWER: none
 > Never run `git reset`, `git restore`, `git checkout -- <file>` or `git stash` on your own work.
 > **Publishing:** you publish only by OPENING THE PULL REQUEST. Submit after EACH stage that compiles and keep committing.
 > **Never ask a yes/no question about progress**; ask only when a signature in this plan is wrong, and name the symbol.
-> **Before you submit:** `git status` must be clean and `git diff --stat main` must list the files of the plan.
 
-# Plan: file upload in `crud` (plan 4 of the upload design)
+## Status: executed locally (2026-12-24), owner chose option A
 
-Decisions already taken (do not reopen): one file field per entity; `crud` declares the interface it needs and imports neither `input` nor `model` changes; the record keeps only the KEY of the file; the download uses the entity's `Read` permission; the client's `Content-Type` is never trusted.
+Deviations from the stages below, already applied:
+- `ErrCallTimedOut` is `model.Unreachable` (new type in `webtyp.com/model`, kind `ErrorUnreachable`, 503), not a private
+  type in crud: `langc` only extracts `model` error types, so a private type left the 503 text untranslated. `langc`
+  now also extracts `model.Forbidden` (it was missing) and `model.Unreachable`; skill **langc** updated.
+- `TestExternalCalls_WaitForReply`: the timeout step runs last (its call never returns; a later step raced with it).
+- `langc sync .` leaves 3 reuse warnings that predate this plan: they are typed constants (`model.Invalid`…), which
+  cannot be split the way `fmt.Err` can.
+- Gates: model ✅, lang ✅, crud ✅, alert_manager ✅ (local replace), publicsite ✅, organization ✅,
+  appointment_booking `TestOnline*` ✅ against local crud (replace removed afterwards).
 
-## Ecosystem search
-Reuse: `webtyp.com/files` (`files.ReadWriter`, `files.Remover`, `files.ErrNotExist`), `webtyp.com/filetype` (`filetype.Type{MIME, Ext}`), `router.QueryReader`. New: only the `crud` glue. `cloudflare/files.Store.Mount` (a separate raw PUT) is NOT touched here (plan 8 deletes it).
+## The defect
+
+A rule answers `crud.ApplyAndPublish(SomeCall{})` for a call declared `Mode: model.WaitForReply`. crud commits the
+write, then runs the call inline (`executeReplies` → `executeWaitForReply` in `call_exec.go`). When the call returns an
+error or does not answer within `MaxWaitSeconds`, `executeWaitForReply` only calls `Queue.MarkFailedAttempt` and
+returns nothing: the handler answers success (`200` with the record on create, `204` on update/delete).
+
+The browser cannot tell the call failed, let alone why. Seen in production code:
+
+| Consumer | Call | What the person sees today when the call fails |
+|---|---|---|
+| `veltylabs/modules/payment_manager` `OnlinePaymentRequest` | `GatewayStart` returns `ErrGatewayFailed` (`model.Invalid`) | `ui/paymentstep.go` gets `err == nil` and runs `Navigate("")` (empty `RedirectUrl`) |
+| `cerover/modules/appointment_booking` `OnlineReservation` | `Process` | reservation stays `pending`; the pay button later shows the generic `ErrPaymentsUnavailable` |
+| `webtyp/alert_manager` `AlertChannelReload` | `Reload` returns the configuration problem | nothing; its doc says «si hay un problema de configuración lo devuelve» but it never arrives |
+| `webtyp/publicsite` (local) | could not use `ExternalCalls` for «Publicar» for this reason; the publish runs inside the Update rule instead | — |
+
+The current test even asserts the defect: `tests/external_calls_test.go` step 2,
+`"create itself succeeded, call failed in background"`.
+
+## Owner decision (pending)
+
+**Q1 — What does the caller get when a `WaitForReply` call fails after the commit?**
+
+**A (recommended) — the write stays saved, the caller gets the call's error.** One change in crud; consumers keep
+their code (their UIs already handle `err != nil`).
+
+```go
+// call_exec.go — executeReplies answers the first failure; every queued call still runs.
+func executeReplies(entity StoredEntity, user CurrentUser, replies []pendingReply) error
+
+// stored_entity_create.go (and update, delete, file) — after publishing:
+if err := executeReplies(c.entity, currentUser, allReplies); err != nil {
+	router.WriteError(ctx, err) // model.Invalid("gateway request failed") → 400 with its text; unclassified → 500 «internal error», logged
+	return
+}
+```
+
+| Call result | Today | With A |
+|---|---|---|
+| answered in time, nil error | `200` record / `204` | same |
+| `model.Kinded` error (e.g. `model.Invalid("gateway request failed")`) | `200` / `204` | status of its kind, its text |
+| unclassified error (`fmt.Err`, driver error) | `200` / `204` | `500` «internal error», text in the log only |
+| no answer within `MaxWaitSeconds` | `200` / `204` | `503` `ErrCallTimedOut` |
+
+Cost: the record is committed although the caller got an error. A client that retries a create **with the same id**
+hits `alreadyStored` (`stored_entity_create.go:50`) and the call does not run again; a new press (new id, or a new
+update) runs it again. The three consumers above use a new id or a new update on each press.
+
+**B — the record carries the failure, the call answers success.** Each definition names a field crud fills with the
+error text (`ExternalCallDefinition{..., SavesFailureIn: "failure"}`); the client reads it from the returned record.
+Needs a new field in `model`, `definitionc` and `definitioncheck`, works only for create (update/delete answer `204`
+with no body), and every consumer's UI must learn to read the field. Not recommended: three repos and a second way to
+report an error.
+
+**Q2 — out of this plan, to note:** on timeout the goroutine keeps running and its late result is thrown away, and the
+call is marked `failed` (`externalcalls.failAttempt` retries only `RetryInBackground`). `docs/EXTERNAL_CALLS_DRAFT.md`
+says instead «if it times out the intent stays `pending` and the executor takes over (no lost charge)». For a payment,
+a charge that succeeds after the timeout is recorded as failed. This plan does not change it; it needs its own plan
+in `crud` + `externalcalls`.
 
 ## Tools
+
 ```bash
 go install webtyp.com/devflow/cmd/gotest@latest
-go get webtyp.com/files@v0.0.4 webtyp.com/filetype@v0.1.1
+go install webtyp.com/lang/cmd/langc@latest
+export PATH="$PATH:$(go env GOPATH)/bin"
+export GOPRIVATE='webtyp.com/*,github.com/veltylabs/*' GOFLAGS=-mod=mod
 ```
-`webtyp.com/router` stays at the version `go.mod` pins (v0.5.0: it already has `Context.RawQuery()`).
+
+Never write lines into `go.mod`/`go.sum` by hand; only `go get` and `go mod tidy` write them. If a module cannot be
+fetched, stop and say so in the PR.
 
 ## APIs used
-| symbol | signature | file |
+
+| Symbol | Signature | Where |
 |---|---|---|
-| `router.Context` | `Method() string; Path() string; RawQuery() string; Body() []byte; GetHeader(key string) string; SetHeader(key, value string); WriteStatus(code int); Write(b []byte) (int, error)` | `router/router.go:16` |
-| `router.QueryReader` | `func QueryReader(query string) model.FieldReader` | `router/query_codec.go:58` |
-| `model.Decodable` | `DecodeFields(r FieldReader)` on every record | `model/codec.go:66` |
-| `files.Reader/Writer/Remover` | `ReadFile(path string) ([]byte, error)`, `WriteFile(path string, data []byte) error`, `RemoveFile(path string) error`; missing file → `files.ErrNotExist` (compare with `==`) | `files/files.go` |
-| `filetype.Type` | struct with exported `MIME string`, `Ext string` | `filetype/filetype.go:20` |
-| `router.WriteError(ctx, err)` | used in `stored_entity_create.go` | crud |
+| `router.WriteError` | `func WriteError(ctx Context, err error)` — status from `model.KindOf(err)`; `ErrorInternal` answers «internal error» and keeps the text for the log | `webtyp.com/router` `problem_write.go` |
+| `model.ErrorUnreachable` | `ErrorKind`; `router.StatusOf` maps it to `503` | `webtyp.com/model` `error.go` |
+| `model.Kinded` | `interface { error; Kind() ErrorKind }` | `webtyp.com/model` `error.go` |
+| `CallQueue.MarkFailedAttempt` | `MarkFailedAttempt(id string, call model.ExternalCallDefinition, reason string) error` | this repo, `result.go` |
+| `crud.LoopbackActingAsWithQueue` | `func(pub events.Publisher, userID string, q CallQueue, mods ...Module) router.Caller` | this repo, `loopback.go` |
 
 If a signature in the published tag differs from this table, stop and name the symbol in the PR; never adapt it by guessing.
 
-## Stage 1 — types and mount check (`file_field.go`, new; `contract.go`; `stored_entity.go`)
+## Stage 1 — diagram
+
+`docs/diagrams/WRITE_FLOW.md`: replace the line
+
+```
+    EC -->|"WaitForReply"| EX["run inline within MaxWaitSeconds"]
+```
+
+with
+
+```
+    EC -->|"WaitForReply"| EX["run inline within MaxWaitSeconds"]
+    EX -->|"answered, nil error"| EXOK["save the fields it returned; answer the write"]
+    EX -->|"error"| EXERR["call marked failed; the write stays saved; the caller gets the error (its kind, or 500)"]
+    EX -->|"no answer in time"| EXTO["call marked failed; the write stays saved; the caller gets ErrCallTimedOut (503)"]
+```
+
+and add walkthrough item 10:
+
+> 10. **WaitForReply answers the caller:** after the commit and the publish, crud runs each `WaitForReply` call inline.
+> Every queued call runs; the first failure is the answer of the write. A classified error (`model.Kinded`) reaches the
+> caller with its status and text; an unclassified one becomes `500` «internal error» with the detail in the log; no
+> answer within `MaxWaitSeconds` is `ErrCallTimedOut` (`503`). The record stays saved in every case.
+
+## Stage 2 — failing tests
+
+`tests/external_calls_test.go`, in `TestExternalCalls_WaitForReply`:
+
+- add `"strings"` to the imports;
+- in the call function, `case "fail":` returns `nil, model.Invalid("card declined")` (was `fmt.Err("card declined")`);
+- add `case "unclassified": return nil, fmt.Err("driver broke")`;
+- replace step 2 and step 3 with:
 
 ```go
-package crud
-
-import (
-	"webtyp.com/files"
-	"webtyp.com/filetype"
-	"webtyp.com/model"
-)
-
-// fileField is what crud needs from a field kind that holds an uploaded file; input.ImageFile & co. satisfy it.
-type fileField interface {
-	ValidateFile(data []byte) (filetype.Type, error)
-	MaxBytes() int
-}
-
-// FileStore is the file store an entity with a file field writes to and reads from.
-type FileStore interface {
-	files.Reader
-	files.Writer
-	files.Remover
-}
-
-const (
-	FileTypeSuffix = "_type" // optional text column next to the file field: the detected MIME
-	FileSizeSuffix = "_size" // optional int64 column next to the file field: the size in bytes
-	ErrNoFileStore    mountError = "crud: the entity has a file field but StoredEntity.Files is nil; pass the app's files store"
-	ErrTwoFileFields  mountError = "crud: an entity can have only one file field; a second file is another table"
-	ErrFileFieldNotText mountError = "crud: a file field must be a text column that holds the file key"
-)
-
-// fileFieldIndex returns the index of the entity's file field, or -1 when it has none.
-func fileFieldIndex(schema []model.Field) (int, error) {
-	found := -1
-	for i, f := range schema {
-		if _, ok := f.Type.(fileField); !ok {
-			continue
-		}
-		if found >= 0 {
-			return -1, ErrTwoFileFields
-		}
-		found = i
+	// 2. Failure: the provider refused -> the call fails without retry and the caller gets its text.
+	callBehavior = "fail"
+	err = nil
+	caller.Call(operationOf(model.Create), &crud.CreateArgs{Records: []model.Model{&tRec{ID: "r-fail", Name: "item"}}}, nil, func(e error) { err = e })
+	if err == nil || !strings.Contains(err.Error(), "card declined") {
+		t.Fatalf("expected the caller to get 'card declined', got %v", err)
 	}
-	return found, nil
-}
+	if queue.calls["call-2"].state != "failed" || queue.calls["call-2"].lastError != "card declined" {
+		t.Fatalf("expected call-2 failed with 'card declined', got %s %q", queue.calls["call-2"].state, queue.calls["call-2"].lastError)
+	}
+	var saved tRec
+	if e := store.ReadOne(&saved, "r-fail"); e != nil {
+		t.Fatalf("the write must stay saved when its call fails: %v", e)
+	}
+
+	// 3. Timeout: no answer within MaxWaitSeconds -> marked failed, the caller gets ErrCallTimedOut.
+	callBehavior = "timeout"
+	err = nil
+	caller.Call(operationOf(model.Create), &crud.CreateArgs{Records: []model.Model{&tRec{ID: "r-timeout", Name: "item"}}}, nil, func(e error) { err = e })
+	if err == nil || !strings.Contains(err.Error(), string(crud.ErrCallTimedOut)) {
+		t.Fatalf("expected ErrCallTimedOut, got %v", err)
+	}
+	if queue.calls["call-3"].state != "failed" || queue.calls["call-3"].lastError != "timeout" {
+		t.Fatalf("expected call-3 failed with 'timeout', got %s %q", queue.calls["call-3"].state, queue.calls["call-3"].lastError)
+	}
+
+	// 4. Unclassified error -> the caller gets the generic internal error, never the detail.
+	callBehavior = "unclassified"
+	err = nil
+	caller.Call(operationOf(model.Create), &crud.CreateArgs{Records: []model.Model{&tRec{ID: "r-raw", Name: "item"}}}, nil, func(e error) { err = e })
+	if err == nil || strings.Contains(err.Error(), "driver broke") {
+		t.Fatalf("expected a generic error without the detail, got %v", err)
+	}
 ```
-In `StoredEntity` (`contract.go`) add: `Files FileStore // nil unless the entity has a file field`. In `AddStoredEntity` (`stored_entity.go`), right after `keyFields` is computed: `fileIdx, err := fileFieldIndex(schemaFields)`; on error `r.failMount(err); return`; when `fileIdx >= 0` and `entity.Files == nil` → `r.failMount(ErrNoFileStore)`; when `ptrs[fileIdx]` is not `*string` → `ErrFileFieldNotText`. Read `Field.Type`'s Go type in `model/field.go` first (the field says `Type model.Kind`): if the assertion needs `f.Type` of another name, adapt only that and say so.
 
-## Stage 2 — the upload path (`stored_entity_file.go`, new)
-
-The Create route is the same operation; `createRecordsHandler` is replaced for file entities. In `AddStoredEntity` mount: `if fileIdx >= 0 { mountAction(model.Create, createFileHandler(entity, publisher, schemaFields, keyFields, fileIdx, createdAtField, updatedAtField, revisionField)) } else { …today's line… }`.
-
-Body of the new handler (copy the single-record flow of `createRecordsHandler`; this is the exact difference):
+New test in the same file, for the update path (`204` today):
 
 ```go
-func createFileHandler(entity StoredEntity, publisher eventPublisher, schemaFields []model.Field, keyFields []int, fileIdx, createdAtField, updatedAtField, revisionField int) func(ctx router.Context) {
-	kind := schemaFields[fileIdx].Type.(fileField)
-	return func(ctx router.Context) {
-		if n, ok := declaredLength(ctx.GetHeader("Content-Length")); ok && n > int64(kind.MaxBytes()) {
-			router.WriteError(ctx, ErrFileTooLarge) // 413
-			return
-		}
-		data := ctx.Body()
-		detected, err := kind.ValidateFile(data) // bytes decide the type, never the client's Content-Type
-		if err != nil {
-			router.WriteError(ctx, ErrFileRejected) // 415
-			return
-		}
-		rec := entity.NewList().Append().(model.Model)
-		rec.DecodeFields(router.QueryReader(ctx.RawQuery())) // the record's own fields come in the query
-		// … then exactly the single-record body of createRecordsHandler (key, stamps, entity.Create rule, enqueueCalls, tx.Create) with ONE addition
-		// inside runWrite, before tx.Create(rec):
-		//     key := entity.Store.NewID() + detected.Ext
-		//     if err := entity.Files.WriteFile(key, data); err != nil { return err }
-		//     written = key
-		//     setTextField(rec, fileIdx, key); setFileMeta(rec, schemaFields, fileIdx, detected.MIME, len(data))
-		// and when runWrite returns an error and written != "": _ = entity.Files.RemoveFile(written)  (no orphan)
+// TestExternalCalls_WaitForReplyErrorReachesTheUpdateCaller: an update whose WaitForReply call fails answers the error, not 204.
+func TestExternalCalls_WaitForReplyErrorReachesTheUpdateCaller(t *testing.T) {
+	store := newMemStore()
+	queue := newFakeQueue(store)
+	callDef := model.ExternalCallDefinition{Name: "publish", Mode: model.WaitForReply, MaxWaitSeconds: 1}
+	mod := &testModule{
+		table: crud.StoredEntity{
+			Model:         &tRec{},
+			NewList:       func() model.ModelSlice { return &tRecList{} },
+			Store:         store,
+			Rules:         declareRules(model.AllActions, model.Update),
+			ExternalCalls: []model.ExternalCallDefinition{callDef},
+			Calls: map[string]crud.ExternalCallFunc{
+				"publish": func(a crud.CurrentUser, rec model.Model, key crud.IdempotencyKey) (crud.FieldsToSave, error) {
+					return nil, model.Conflict("site not published: turn it on first")
+				},
+			},
+			Update: func(a crud.CurrentUser, tx crud.Tx, old, next model.Model, fields []string) (crud.RuleAnswer, error) {
+				return crud.ApplyWithoutPublishing(fakeCall{name: "publish"}), nil
+			},
+		},
+	}
+	caller := crud.LoopbackActingAsWithQueue(&eventRecorder{}, "u1", queue, mod)
+	var err error
+	caller.Call(operationOf(model.Create), &crud.CreateArgs{Records: []model.Model{&tRec{ID: "s1", Name: "site"}}}, nil, func(e error) { err = e })
+	if err != nil {
+		t.Fatalf("setup create: %v", err)
+	}
+	caller.Call(operationOf(model.Update), &crud.UpdateArgs{IDs: []string{"s1"}, Fields: []string{"name"}, Record: &tRec{Name: "site 2"}}, nil, func(e error) { err = e })
+	if err == nil || !strings.Contains(err.Error(), "turn it on first") {
+		t.Fatalf("expected the update caller to get the call's error, got %v", err)
+	}
+	var saved tRec
+	_ = store.ReadOne(&saved, "s1")
+	if saved.Name != "site 2" {
+		t.Fatalf("the update must stay saved when its call fails, got name %q", saved.Name)
 	}
 }
 ```
-`declaredLength` parses the header with `webtyp.com/fmt` helpers if they exist (`grep -n "func.*Atoi\|ParseInt" ../fmt/*.go`), else a small loop of digits (no stdlib `strconv` if the package is imported by WASM; check `grep -rn '"strconv"' *.go`). `setFileMeta` sets `<name>_type` (`*string`) and `<name>_size` (`*int64`) **only if** a field with that exact name exists (`schemaFields[i].Name == schemaFields[fileIdx].Name+FileTypeSuffix`). Errors, both `model.Invalid` typed with a status: `ErrFileTooLarge = "crud: the file is larger than the field allows; send a smaller file"` → 413 and `ErrFileRejected = "crud: the file type is not accepted for this field; send one of the allowed types"` → 415. Find how crud maps an error to a status (`grep -rn "StatusCode\|WriteStatus" router/*.go | head`) and use the existing mechanism; never write a status by hand if one exists. The commit succeeds → response is the record, as today.
 
-## Stage 3 — download (`stored_entity_file.go`)
-Mount, for file entities only, one more operation: `r.reg.Operation(router.Operation{Module: r.module, Entity: modelName + ".file", Action: model.Read}, h)` with the same `isPublicAction`/`Requires(model.Resource(modelName), model.Read)` pair as the other actions (copy the lines of `mountAction`). Handler: id from `router.QueryReader(ctx.RawQuery())` key `id`; read the row through the entity's store the way `readRecordsHandler` reads one row (copy it), take the key field value, `data, err := entity.Files.ReadFile(key)`; `files.ErrNotExist` → not found. Headers: `Content-Type` = the stored `<name>_type` when the column exists, else derive from the key extension with a small lookup over `filetype` constants you can reach (`filetype.Detect(data)` is enough: use it); `X-Content-Type-Options: nosniff`; `Content-Disposition: inline`; `ctx.Write(data)`.
+`docs/TESTS.md`: change the row of `TestExternalCalls_WaitForReply` to
+`| [TestExternalCalls_WaitForReply](../tests/external_calls_test.go) | WaitForReply answered in time updates fields; an error or timeout fails without retry, keeps the write and answers the caller the error (its kind, ErrCallTimedOut 503, or a generic 500) |`
+and add below it
+`| [TestExternalCalls_WaitForReplyErrorReachesTheUpdateCaller](../tests/external_calls_test.go) | an update whose WaitForReply call fails answers the error instead of 204 and keeps the update |`.
 
-## Stage 4 — delete removes the file
-In `deleteRecordsHandler`, for a file entity: after the transaction commits, `_ = entity.Files.RemoveFile(key)` for each deleted row (read the key before the delete). One line per path; nothing else changes.
+Run `gotest`: these tests must fail now. Commit.
 
-## Stage 5 — tests (`tests/file_upload_test.go`, rows in `docs/TESTS.md`)
-Use a test model with a text `logo` field of kind `input.ImageFile(1024)` (the `tests/` module already imports `input`? if not add `webtyp.com/input@v0.2.1` to `tests/go.mod`) plus `logo_type`/`logo_size`, `files/mem` as the store, `crud.LoopbackActingAs`-style mounting like the existing tests (read `tests/` for the helper that mounts a StoredEntity), a PNG made of its 8 signature bytes + padding, a PDF `%PDF-1.4` prefix.
-- `TestFile_CreateStoresKeyTypeAndSize`: PNG → record has key ending `.png`, `logo_type` `image/png`, size = len; `files.mem` holds the bytes.
-- `TestFile_RejectsWrongType`: PDF bytes to an image field → `ErrFileRejected`, nothing stored.
-- `TestFile_RejectsTooLarge`: 2000 bytes, `MaxBytes` 1024 → `ErrFileTooLarge`.
-- `TestFile_NoOrphanWhenRuleFails`: Create rule returns an error → `mem` is empty.
-- `TestFile_DownloadReturnsBytesWithNosniff`: header `X-Content-Type-Options: nosniff`, bytes equal.
-- `TestFile_DeleteRemovesBytes`.
-- `TestMount_FileEntityNeedsStore`, `TestMount_TwoFileFieldsRefused`.
-Each: setup → call → expected value named.
+## Stage 3 — the fix
 
-## Stage 6 — docs
-`docs/ARCHITECTURE.md` gets a short section «Archivos» (Spanish is NOT required: `webtyp/*` is English): the 5 steps of the upload, the download, why the key is minted by the server. Add `docs/diagrams/FILE_UPLOAD.md` (context header, `flowchart TD` without `subgraph`, numbered walkthrough). Update the README feature list (one line).
+`errors.go`, after the `ruleError` block, add:
+
+```go
+// callTimedOut is a WaitForReply call that did not answer within MaxWaitSeconds: the other side is unreachable (503).
+type callTimedOut string
+
+func (e callTimedOut) Error() string           { return string(e) }
+func (callTimedOut) Kind() model.ErrorKind     { return model.ErrorUnreachable }
+
+const ErrCallTimedOut callTimedOut = "crud: the external service did not answer in time; the change was saved"
+
+// ErrNoCallHandler is a call declared in ExternalCalls with no function in Calls: a wiring bug, answered as 500.
+const ErrNoCallHandler ruleError = "crud: no function is registered for this external call"
+```
+
+`call_exec.go`: replace `executeReplies` and `executeWaitForReply` with:
+
+```go
+// executeReplies runs every WaitForReply call of a committed write and answers the first failure, nil when all answered.
+func executeReplies(entity StoredEntity, user CurrentUser, replies []pendingReply) error {
+	var first error
+	for _, pr := range replies {
+		if err := executeWaitForReply(entity, user, pr.rec, pr.id, pr.callID, pr.def); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// executeWaitForReply runs one call inline, settles it in the queue and answers why it failed, nil when it answered.
+func executeWaitForReply(entity StoredEntity, user CurrentUser, rec model.Model, recordID, callID string, def model.ExternalCallDefinition) error {
+	fn := entity.Calls[def.Name]
+	if fn == nil {
+		_ = entity.Queue.MarkFailedAttempt(callID, def, ErrNoCallHandler.Error()+": "+def.Name)
+		return ErrNoCallHandler
+	}
+	waitMs := int(def.MaxWaitSeconds * 1000)
+	if waitMs <= 0 {
+		waitMs = 10000
+	}
+
+	type callResult struct {
+		fields FieldsToSave
+		err    error
+	}
+	done := make(chan callResult, 1)
+	go func() {
+		fields, err := fn(user, rec, IdempotencyKey(callID))
+		done <- callResult{fields: fields, err: err}
+	}()
+
+	timedOut := make(chan struct{})
+	timer := time.AfterFunc(waitMs, func() {
+		close(timedOut)
+	})
+	defer timer.Stop()
+
+	select {
+	case res := <-done:
+		if res.err != nil {
+			_ = entity.Queue.MarkFailedAttempt(callID, def, res.err.Error())
+			return res.err
+		}
+		if len(res.fields) > 0 {
+			if err := entity.Store.UpdateFields(rec, recordID, res.fields); err != nil {
+				_ = entity.Queue.MarkFailedAttempt(callID, def, err.Error())
+				return err
+			}
+		}
+		_ = entity.Queue.MarkDone(callID)
+		return nil
+	case <-timedOut:
+		_ = entity.Queue.MarkFailedAttempt(callID, def, "timeout")
+		return ErrCallTimedOut
+	}
+}
+```
+
+The four call sites — replace `executeReplies(...)` alone on its line with the block below, keeping their arguments:
+
+| File | Line today | Arguments |
+|---|---|---|
+| `stored_entity_create.go` | 178 | `c.entity, currentUser, allReplies` |
+| `stored_entity_update.go` | 174 | `entity, currentUser, allReplies` |
+| `stored_entity_delete.go` | 102 | `entity, currentUser, allReplies` |
+| `stored_entity_file.go` | 82 | `c.entity, currentUser, res.replies` |
+
+```go
+		if err := executeReplies(c.entity, currentUser, allReplies); err != nil {
+			router.WriteError(ctx, err)
+			return
+		}
+```
+
+Keep the order: publish first, then `executeReplies` (the write is committed and announced whatever the call does).
+
+Check: `grep -n "executeReplies(" stored_entity_*.go` → 4 lines, each inside `if err := ...`.
+
+Run `gotest`. Commit.
+
+## Stage 4 — translations
+
+Run `langc sync .`, fill every empty value it reports for the two new texts (and any other empty value it lists) in all
+languages of `lang.json`. `langc sync .` must end with zero untranslated keys and zero reuse warnings. Commit.
+
+## Stage 5 — documentation
+
+- `docs/ARCHITECTURE.md` line 28: replace «`WaitForReply` runs inline with a timeout;» with «`WaitForReply` runs inline
+  after the commit within `MaxWaitSeconds`, and its failure is the answer of the write (its kind, `ErrCallTimedOut`
+  503, or a generic 500) while the write stays saved;».
+- `../docs/EXTERNAL_CALLS_DRAFT.md` is in another repo: do not touch it.
+
+Commit.
 
 ## Delivery check
-`gotest` passes on every destination; a tree that does not compile or whose tests did not run is a failed delivery. `git diff --stat main` lists `file_field.go`, `stored_entity_file.go`, `contract.go`, `stored_entity.go`, `stored_entity_delete.go`, the tests and docs.
 
-| Stage | Files |
-|---|---|
-| 1 | `file_field.go`, `contract.go`, `stored_entity.go` |
-| 2–3 | `stored_entity_file.go`, `stored_entity.go` |
-| 4 | `stored_entity_delete.go` |
-| 5 | `tests/file_upload_test.go`, `docs/TESTS.md` |
-| 6 | `docs/ARCHITECTURE.md`, `docs/diagrams/FILE_UPLOAD.md`, `README.md` |
+1. `gotest` passes (it builds and vets). A PR that does not compile, or whose tests could not run, is a failed delivery.
+2. `grep -n '"create itself succeeded' tests/external_calls_test.go` → empty.
+3. `langc sync .` → zero untranslated keys, zero reuse warnings.
+
+Stuck for 30 minutes: open the PR anyway, listing what fails.
+
+## After this plan (not for the executor)
+
+- `publicsite`: move «Publicar» from the Update rule to `ExternalCalls: {Name: "Publish", Mode: model.WaitForReply}`.
+- `payment_manager`, `appointment_booking`, `alert_manager`: their UIs already show `err`; check each in the browser.
+- Q2 (late answer after a timeout) gets its own plan.
+
+## Stages
+
+| # | Stage | Files |
+|---|---|---|
+| 1 | Diagram | `docs/diagrams/WRITE_FLOW.md` |
+| 2 | Failing tests | `tests/external_calls_test.go`, `docs/TESTS.md` |
+| 3 | Fix | `errors.go`, `call_exec.go`, `stored_entity_create.go`, `stored_entity_update.go`, `stored_entity_delete.go`, `stored_entity_file.go` |
+| 4 | Translations | `lang.json` |
+| 5 | Documentation | `docs/ARCHITECTURE.md` |

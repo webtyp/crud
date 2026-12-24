@@ -86,7 +86,8 @@
 | [TestWrite_DuplicateKeyIsAlreadyExists](../tests/revision_test.go) | Write DuplicateKeyIsAlreadyExists |
 | [TestExternalCalls_AtomicWithTransaction](../tests/external_calls_test.go) | row and queued call written in single transaction, rollback clears both |
 | [TestExternalCalls_RetryInBackground](../tests/external_calls_test.go) | RetryInBackground retries with backoff and finishes done or failed |
-| [TestExternalCalls_WaitForReply](../tests/external_calls_test.go) | WaitForReply response in time updates fields, timeout or error fails without retry |
+| [TestExternalCalls_WaitForReply](../tests/external_calls_test.go) | WaitForReply answered in time updates fields; an error or timeout fails without retry, keeps the write and answers the caller the error (its kind, ErrCallTimedOut 503, or a generic 500) |
+| [TestExternalCalls_WaitForReplyErrorReachesTheUpdateCaller](../tests/external_calls_test.go) | an update whose WaitForReply call fails answers the error instead of 204 and keeps the update |
 | [TestExternalCalls_WaitForConfirmation](../tests/external_calls_test.go) | WaitForConfirmation stays queued until ConfirmCall or RejectCall |
 | [TestExternalCalls_IdempotencyKey](../tests/external_calls_test.go) | idempotency key is stable queued call ID across attempts |
 | [TestExternalCalls_DefaultQueue](../tests/external_calls_test.go) | SetDefaultQueue configures the queue used by Mount and Loopback |
@@ -95,6 +96,7 @@
 | [TestTextSearch_RuleAddsConditionsNeverReplacesText](../tests/text_search_test.go) | A Search rule adds conditions; the text search still applies. |
 | [TestTextSearch_ListsOnlyAfterSearchReturnsNothingWithoutText](../tests/text_search_test.go) | A ListsOnlyAfterSearch entity lists nothing without text. |
 | [TestTextSearch_ListsOnlyAfterSearchNeedsATextField](../tests/text_search_test.go) | Mounting such an entity without a text-search field fails. |
+| [TestCreate_ATableWithOneRecordPerTenantRefusesASecond](../tests/one_record_test.go) | A table declared OneRecordPerTenant takes its first record and refuses a second (ErrOneRecordOnly). |
 | [TestRecordOwner_HiddenFieldsOmittedForSeesOwnRecords](../tests/record_owner_test.go) | HiddenFromRecordOwner fields are omitted on read and rejected on write for SeesOwnRecords. |
 | [TestRecordOwner_LoopbackActingAsUsePassesUseAndOwnedIDs](../tests/record_owner_test.go) | LoopbackActingAsUse passes UserID, Use and OwnedRecordIDs to operations. |
 | [TestRecordOwner_DefaultUseResolverFillsCurrentUserPerModule](../tests/record_owner_test.go) | SetDefaultUseResolver fills CurrentUser.Use per module when the context does not already carry one. |
