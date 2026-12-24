@@ -22,9 +22,9 @@ require (
 require (
 	webtyp.com/calendar v0.1.1 // indirect
 	webtyp.com/context v0.0.23 // indirect
-	webtyp.com/country v0.0.7 // indirect
+	webtyp.com/country v0.0.8 // indirect
 	webtyp.com/escape v0.1.0 // indirect
 	webtyp.com/js v0.1.15 // indirect
-	webtyp.com/lang v0.1.27 // indirect
+	webtyp.com/lang v0.1.28 // indirect
 	webtyp.com/msgtype v0.1.2 // indirect
 )
