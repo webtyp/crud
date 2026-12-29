@@ -12,9 +12,12 @@ type recordingFieldWriter struct {
 	objects []string // names passed to Object
 	arrays  []string // names passed to Array
 	strs    []string // strings pushed into any array
+	fields  []string // "name=val" pairs passed to String
 }
 
-func (w *recordingFieldWriter) String(name, val string)        {}
+func (w *recordingFieldWriter) String(name, val string) {
+	w.fields = append(w.fields, name+"="+val)
+}
 func (w *recordingFieldWriter) Int(name string, val int64)     {}
 func (w *recordingFieldWriter) Float(name string, val float64) {}
 func (w *recordingFieldWriter) Bool(name string, val bool)     {}
@@ -371,11 +374,15 @@ func TestChange_EncodesRecordAndFields(t *testing.T) {
 	ch := &crud.Change{
 		Record: &tRec{ID: "a"},
 		Fields: []string{"name"},
+		UserID: "user-42",
 	}
 	w := &recordingFieldWriter{}
 	ch.EncodeFields(w)
 	if len(w.objects) != 1 || w.objects[0] != "record" {
 		t.Errorf("expected Object('record'), got %v", w.objects)
+	}
+	if len(w.fields) != 1 || w.fields[0] != "user_id=user-42" {
+		t.Errorf("expected String('user_id','user-42'), got %v", w.fields)
 	}
 	if len(w.arrays) != 1 || w.arrays[0] != "fields" {
 		t.Errorf("expected Array('fields'), got %v", w.arrays)
@@ -389,6 +396,9 @@ func TestChange_EncodesRecordAndFields(t *testing.T) {
 	chNoFields.EncodeFields(w2)
 	if len(w2.objects) != 1 || w2.objects[0] != "record" {
 		t.Errorf("expected Object('record'), got %v", w2.objects)
+	}
+	if len(w2.fields) != 0 {
+		t.Errorf("expected no user_id when empty, got %v", w2.fields)
 	}
 	if len(w2.arrays) != 0 {
 		t.Errorf("expected no arrays when Fields is empty, got %v", w2.arrays)

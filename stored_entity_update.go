@@ -169,7 +169,7 @@ func updateRecordsHandler(module string, entity StoredEntity, publisher eventPub
 				router.WriteError(ctx, err)
 				return
 			}
-			publisher.publish(model.Update, &Change{Record: rec, Fields: request.Fields})
+			publisher.publish(model.Update, &Change{Record: rec, Fields: request.Fields, UserID: currentUser.UserID})
 		}
 		if err := executeReplies(entity, currentUser, allReplies); err != nil {
 			router.WriteError(ctx, err)

@@ -172,7 +172,7 @@ func createRecordsHandler(module string, c *recordCreator) func(ctx router.Conte
 
 		for i := 0; i < request.list.Len(); i++ {
 			if !results[i].alreadyStored && results[i].answer.publish {
-				c.publisher.publish(model.Create, &Change{Record: request.list.At(i).(model.Model)})
+				c.publisher.publish(model.Create, &Change{Record: request.list.At(i).(model.Model), UserID: currentUser.UserID})
 			}
 		}
 		if err := executeReplies(c.entity, currentUser, allReplies); err != nil {

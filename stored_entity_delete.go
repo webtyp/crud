@@ -89,7 +89,7 @@ func deleteRecordsHandler(module string, entity StoredEntity, publisher eventPub
 
 		for i, row := range deleted {
 			if ruleAnswers[i].publish {
-				publisher.publish(model.Delete, &Change{Record: row})
+				publisher.publish(model.Delete, &Change{Record: row, UserID: currentUser.UserID})
 			}
 		}
 		if fileIdx >= 0 {

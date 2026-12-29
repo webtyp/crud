@@ -77,7 +77,7 @@ func createFileHandler(module string, c *recordCreator, meta fileMetaFields) fun
 		}
 
 		if !res.alreadyStored && res.answer.publish {
-			c.publisher.publish(model.Create, &Change{Record: rec})
+			c.publisher.publish(model.Create, &Change{Record: rec, UserID: currentUser.UserID})
 		}
 		if err := executeReplies(c.entity, currentUser, res.replies); err != nil {
 			router.WriteError(ctx, err)
