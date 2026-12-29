@@ -46,6 +46,20 @@ func SetDefaultUseResolver(fn UseResolver) {
 	defaultUseResolver = fn
 }
 
+// UseOf answers how userID uses module, for code that runs outside an operation of that module (a listener of another
+// module's changes). scoped is false in an app without roles, where whoever gets in may do everything.
+//
+//	use, scoped := crud.UseOf(change.UserID, publicsite.ModelName)
+func UseOf(userID, module string) (use model.ModuleUse, scoped bool) {
+	if defaultUseResolver == nil {
+		return 0, false
+	}
+	if userID == "" {
+		return 0, true
+	}
+	return defaultUseResolver(userID, module), true
+}
+
 // SetDefaultQueue sets the default queue used when mounting or calling without an explicit queue.
 //
 //	crud.SetDefaultQueue(queue)

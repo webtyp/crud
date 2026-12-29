@@ -101,6 +101,13 @@ func TestRecordOwner_DefaultUseResolverFillsCurrentUserPerModule(t *testing.T) {
 	})
 	t.Cleanup(func() { crud.SetDefaultUseResolver(nil) })
 
+	if use, scoped := crud.UseOf("doc-1", mod.ModelName()); use != model.SeesOwnRecords || !scoped {
+		t.Fatalf("UseOf = %v, %v; want what the resolver answers", use, scoped)
+	}
+	if use, scoped := crud.UseOf("", mod.ModelName()); use != 0 || !scoped {
+		t.Fatalf("UseOf of nobody = %v, %v; want no use at all", use, scoped)
+	}
+
 	caller := crud.LoopbackActingAs(nil, "doc-1", mod)
 	var callErr error
 	caller.Call(operationOf(model.Create), &crud.CreateArgs{Records: []model.Model{&tRec{ID: "c4", Name: "Ana"}}}, nil, func(err error) { callErr = err })
